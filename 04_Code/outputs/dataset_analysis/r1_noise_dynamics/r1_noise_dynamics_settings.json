@@ -1,0 +1,18 @@
+{
+  "script": "r1_noise_dynamics.py",
+  "run_at": "2026-10-21T13:16:37",
+  "args": {
+    "data_root": "..\\Dataset",
+    "sessions": null,
+    "exclude": [],
+    "out_dir": "outputs\\dataset_analysis\\r1_noise_dynamics",
+    "tones": [
+      4000.0,
+      6000.0,
+      8000.0
+    ],
+    "tone_db": 6.0,
+    "burst_db": 15.0,
+    "plots": true
+  }
+}

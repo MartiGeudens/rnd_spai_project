@@ -1,0 +1,21 @@
+{
+  "script": "noise.py",
+  "run_at": "2026-10-21T13:08:45",
+  "args": {
+    "data_root": "..\\Dataset",
+    "sessions": null,
+    "out_dir": "outputs\\dataset_analysis\\noise",
+    "devices": [
+      "D1",
+      "R1"
+    ],
+    "guard": 0.25,
+    "min_gap": 0.5,
+    "snr_window": 30.0,
+    "transient_db": 15.0,
+    "hum_db": 6.0,
+    "clip_threshold": 0.999,
+    "excerpt_start": 300.0,
+    "no_plots": false
+  }
+}

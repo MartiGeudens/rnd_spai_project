@@ -1,0 +1,11 @@
+{
+  "script": "analyse_outputs.py",
+  "run_at": "2026-10-21T15:00:36",
+  "args": {
+    "analysis_dir": "outputs\\dataset_analysis",
+    "out_dir": "outputs\\dataset_analysis\\summary",
+    "coarse_pct": 20.0,
+    "chunk_pct": 50.0,
+    "noise_compare_dir": null
+  }
+}

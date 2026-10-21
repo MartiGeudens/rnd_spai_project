@@ -1,0 +1,13 @@
+{
+  "script": "reference.py",
+  "run_at": "2026-10-21T12:49:43",
+  "args": {
+    "data_root": "..\\Dataset",
+    "sessions": null,
+    "out_dir": "outputs\\dataset_analysis",
+    "devices": [
+      "D1",
+      "R1"
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+# Install with:  python -m pip install -r requirements.txt
+numpy
+scipy          # spectra (welch, spectrogram) and the speaker pairing in the DER computation
+pandas
+soundfile
+matplotlib
