@@ -23,7 +23,7 @@ Inputs:
     speech_intervals  : List of (start, end) speech times in seconds
 
 Returns:
-    enhanced_audio    : Noise-reduced audio with unchanged timing and length
+    enhanced_audio    : Noise-reduced audio with unchanged timing and length (.wav file)
     debug_info        : VAD mask, noise PSD history, frequency bins, times, and gain history
 """
 
