@@ -7,6 +7,27 @@ import numpy as np
 from scipy.signal import stft, istft
 
 
+
+"""
+This module reduces background noise using a VAD-controlled adaptive Wiener filter.
+
+Oracle nonspeech regions are used to estimate and update the noise spectrum.
+The estimated noise is then suppressed while preserving speech regions and timing.
+
+Main function:
+    adaptive_wiener_filter(audio, sample_rate, speech_intervals)
+
+Inputs:
+    audio             : 1D NumPy array containing mono audio
+    sample_rate       : Sampling frequency in Hz
+    speech_intervals  : List of (start, end) speech times in seconds
+
+Returns:
+    enhanced_audio    : Noise-reduced audio with unchanged timing and length
+    debug_info        : VAD mask, noise PSD history, frequency bins, times, and gain history
+"""
+
+
 @dataclass
 class WienerDebugInfo:
     """Intermediate Wiener-filter information for inspection and plotting."""
