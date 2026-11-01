@@ -82,6 +82,10 @@ Plan document: `03_Literature/Claude/ESD-ON_pipeline_plan.md`.
   src/analysis_utils.py       TextGrid/RTTM/UEM I/O, interval tools, DER (NIST method)
   src/evaluation.py           scoring of system RTTMs per session/track, results CSV
   evaluate.py                 CLI for src/evaluation.py
+  run_pipeline.py             run the pipeline on sessions/tracks, score, log
+  diarization/                the pipeline: audio.py (16 kHz cache, oracle VAD), features.py (MFCC,
+                              CMVN, windows), clustering.py (AHC), resegment.py (GMM + Viterbi),
+                              pipeline.py (Config + diarize())
   scripts/eval_checks.py      sanity checks of the harness
   scripts/dataset_analysis/   dataset analysis scripts (reference.py builds the reference RTTMs)
   outputs/dataset_analysis/   reference/<track>/<session>.rttm, uem/, vad/ (gitignored;
@@ -113,6 +117,17 @@ Run from `04_Code/`:
 ../.venv/Scripts/python.exe scripts/dataset_analysis/reference.py         # rebuild reference RTTM/UEM/VAD
 ```
 
+Pipeline (writes `outputs/systems/<name>/<track>/<session>.rttm`, scores, logs to `results/der_results.csv`):
+
+```bash
+../.venv/Scripts/python.exe run_pipeline.py --name <name> --split tune --max-minutes 5 --desc "..."
+../.venv/Scripts/python.exe run_pipeline.py --name r2_reseg --split tune --set threshold=1.0 reseg=true switch_penalty=200
+```
+
+- Config keys (`--set key=value`): see `Config` in `04_Code/diarization/pipeline.py`.
+- `--no-log` for sweeps; log only the runs that belong in the ablation table.
+- First run of a dev recording fills the 16 kHz cache `04_Code/data/cache16k/` (~640 MB in total).
+
 Evaluation (system RTTMs in `<hyp-dir>/<track>/<session>.rttm`, file ID `<session>_<track>`):
 
 ```bash
@@ -128,3 +143,14 @@ Evaluation (system RTTMs in `<hyp-dir>/<track>/<session>.rttm`, file ID `<sessio
   the most active speaker)/(total speaker time) (dev: ~51 % on both tracks); shifted and random-label
   references are cross-checked against pyannote.metrics. Logs to `results/der_checks.csv`.
 - Hold-out session `20260923-5` has almost no overlap in its labels (0.18 s): annotated differently.
+
+## Ablation so far (pooled DER %, dev; tune = tuned on, hold-out = never tuned on)
+
+| Row | System | Tune D1 | Tune R1 | Hold-out D1 | Hold-out R1 |
+| --- | --- | --- | --- | --- | --- |
+| 0 | Oracle VAD as one speaker (`max_speakers=1`) | 51.5 | 51.5 | 50.0 | 49.9 |
+| 1 | MFCC+Δ+ΔΔ, CMVN, 1.5 s windows, AHC cosine/average (`threshold=1.0`) | 54.2 | 57.3 | 42.2 | 43.3 |
+| 2 | + GMM(16)/Viterbi resegmentation (`reseg=true switch_penalty=200`) | 53.1 | 51.4 | 25.1 | 39.6 |
+
+Notes: MFCC window statistics separate speakers poorly (ARI ~0.2–0.3 with the oracle speaker
+count on tune). Tune sessions have much more overlap (miss 22.8 %) than hold-out (4.3 %).

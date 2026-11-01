@@ -1,0 +1,110 @@
+"""The diarization pipeline for one recording: audio + oracle VAD -> {anonymous speaker: intervals}.
+
+Stages (each switched by Config, so every stage can be measured on its own):
+  B2  MFCC + deltas, CMVN -> windows inside the VAD -> AHC (cosine, threshold)
+  B3  GMM per cluster + Viterbi resegmentation with a switch penalty   (reseg=true)
+The output always covers the oracle VAD exactly: every VAD region gets at least one speaker.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, fields
+
+import numpy as np
+
+from .audio import SAMPLE_RATE, load_audio, load_vad
+from .clustering import ahc
+from .features import HOP_S, cmvn, frame_mask, mfcc, window_embeddings, windows
+from .resegment import gmm_resegment
+
+
+@dataclass
+class Config:
+    # B2 features
+    n_mfcc: int = 20
+    drop_c0: bool = True
+    deltas: bool = True
+    win_s: float = 1.5
+    hop_s: float = 0.75
+    # B2 clustering
+    threshold: float = 0.9
+    linkage: str = "average"
+    max_speakers: int = 10
+    min_cluster_frac: float = 0.02
+    # B3 resegmentation
+    reseg: bool = False
+    gmm_components: int = 16
+    switch_penalty: float = 50.0
+    reseg_iters: int = 3
+    smooth_frames: int = 0
+
+    @classmethod
+    def from_overrides(cls, overrides: list[str] | None) -> "Config":
+        """Config with 'key=value' overrides (types follow the defaults)."""
+        cfg, types = cls(), {f.name: type(f.default) for f in fields(cls)}
+        for item in overrides or []:
+            key, _, value = item.partition("=")
+            if key not in types:
+                raise SystemExit(f"Unknown config key: {key} (known: {', '.join(types)})")
+            t = types[key]
+            setattr(cfg, key, value.lower() in ("1", "true", "yes") if t is bool else t(value))
+        return cfg
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def clip_vad(vad, end: float):
+    return [(s, min(e, end)) for s, e in vad if min(e, end) > s]
+
+
+def frame_labels_from_windows(vad, wins, win_labels, n_frames: int) -> np.ndarray:
+    """Label per frame (-1 outside the VAD): the label of the nearest window centre in the same
+    VAD region; regions without windows (too short) take the nearest window overall."""
+    labels = np.full(n_frames, -1, dtype=int)
+    centres = np.array([(s + e) / 2 for s, e in wins])
+    for s, e in vad:
+        a, b = int(np.ceil(s / HOP_S)), min(int(np.ceil(e / HOP_S)), n_frames)
+        if b <= a:
+            continue
+        t = np.arange(a, b) * HOP_S
+        own = np.flatnonzero((centres >= s) & (centres <= e))
+        cand = own if len(own) else np.arange(len(centres))
+        nearest = cand[np.argmin(np.abs(t[:, None] - centres[cand][None, :]), axis=1)]
+        labels[a:b] = win_labels[nearest]
+    return labels
+
+
+def labels_to_intervals(vad, labels: np.ndarray) -> dict[str, list]:
+    """Speaker intervals that cover each VAD region exactly, split where the frame label changes."""
+    out: dict[str, list] = {}
+    for s, e in vad:
+        a, b = int(np.ceil(s / HOP_S)), min(int(np.ceil(e / HOP_S)), len(labels))
+        if b <= a:
+            continue
+        seg = labels[a:b]
+        change = np.flatnonzero(np.diff(seg)) + 1
+        bounds = [s] + [float((a + c) * HOP_S - HOP_S / 2) for c in change] + [e]
+        for k, (t0, t1) in enumerate(zip(bounds[:-1], bounds[1:])):
+            lab = int(seg[0 if k == 0 else change[k - 1]])
+            if t1 > t0 and lab >= 0:
+                out.setdefault(f"spk{lab:02d}", []).append((t0, t1))
+    return out
+
+
+def diarize(session: str, track: str, cfg: Config, max_minutes: float | None = None) -> dict[str, list]:
+    audio = load_audio(session, track, max_minutes=max_minutes)
+    vad = clip_vad(load_vad(session, track), len(audio) / SAMPLE_RATE)
+
+    feats = mfcc(audio, SAMPLE_RATE, n_mfcc=cfg.n_mfcc, drop_c0=cfg.drop_c0, deltas=cfg.deltas)
+    speech = frame_mask(vad, len(feats))
+    feats = cmvn(feats, speech)
+
+    wins = windows(vad, cfg.win_s, cfg.hop_s)
+    emb = window_embeddings(feats, wins)
+    win_labels = ahc(emb, cfg.threshold, method=cfg.linkage, max_speakers=cfg.max_speakers,
+                     min_cluster_frac=cfg.min_cluster_frac)
+    labels = frame_labels_from_windows(vad, wins, win_labels, len(feats))
+    if cfg.reseg:
+        labels = gmm_resegment(feats, labels, cfg.gmm_components, cfg.switch_penalty, cfg.reseg_iters,
+                               cfg.smooth_frames)
+    return labels_to_intervals(vad, labels)
