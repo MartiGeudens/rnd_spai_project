@@ -11,3 +11,4 @@ librosa        # MFCC features
 torch          # SepFormer (via SpeechBrain)
 torchaudio     # resampling
 speechbrain    # pretrained SepFormer separation models
+pyannote.metrics  # optional: independent DER cross-check in scripts/eval_checks.py

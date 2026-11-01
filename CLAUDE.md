@@ -80,9 +80,13 @@ Plan document: `03_Literature/Claude/ESD-ON_pipeline_plan.md`.
   sepformer_separation.py     SepFormer separation of overlap regions (SpeechBrain)
   src/config.py               dataset root, output paths, tune/hold-out split
   src/analysis_utils.py       TextGrid/RTTM/UEM I/O, interval tools, DER (NIST method)
+  src/evaluation.py           scoring of system RTTMs per session/track, results CSV
+  evaluate.py                 CLI for src/evaluation.py
+  scripts/eval_checks.py      sanity checks of the harness
   scripts/dataset_analysis/   dataset analysis scripts (reference.py builds the reference RTTMs)
   outputs/dataset_analysis/   reference/<track>/<session>.rttm, uem/, vad/ (gitignored;
                               ignore reference/*/ALL.rttm, it concatenates all sessions)
+  outputs/systems/<name>/     system RTTMs <track>/<session>.rttm (gitignored)
   data/                       16 kHz dev-set cache (gitignored)
   results/                    DER result tables (tracked)
 ```
@@ -109,4 +113,18 @@ Run from `04_Code/`:
 ../.venv/Scripts/python.exe scripts/dataset_analysis/reference.py         # rebuild reference RTTM/UEM/VAD
 ```
 
-Pipeline and evaluation commands: to be added with the evaluation harness (next step).
+Evaluation (system RTTMs in `<hyp-dir>/<track>/<session>.rttm`, file ID `<session>_<track>`):
+
+```bash
+../.venv/Scripts/python.exe evaluate.py outputs/systems/<name> --split tune --config <name> --desc "..."
+../.venv/Scripts/python.exe evaluate.py outputs/systems/<name> --sessions 20260908-1 --tracks D1 --max-minutes 5 --no-log
+../.venv/Scripts/python.exe scripts/eval_checks.py --split dev     # harness sanity checks
+```
+
+- Prints DER / miss / FA / confusion per session and pooled per track (`ALL`, seconds summed),
+  and appends the rows to `results/der_results.csv` (timestamp, git commit, config, description).
+- `--max-minutes N` scores only the first N minutes (UEM cut), for quick runs.
+- `eval_checks.py`: reference → DER 0; oracle VAD as one speaker → FA 0 and DER = 1 − (time of
+  the most active speaker)/(total speaker time) (dev: ~51 % on both tracks); shifted and random-label
+  references are cross-checked against pyannote.metrics. Logs to `results/der_checks.csv`.
+- Hold-out session `20260923-5` has almost no overlap in its labels (0.18 s): annotated differently.
