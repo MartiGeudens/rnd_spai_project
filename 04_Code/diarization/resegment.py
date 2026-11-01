@@ -42,32 +42,46 @@ def smooth_ll(ll: np.ndarray, frames: int) -> np.ndarray:
     return np.stack([np.convolve(ll[:, k], kernel, mode="same") for k in range(ll.shape[1])], axis=1)
 
 
-def gmm_resegment(feats: np.ndarray, labels: np.ndarray, n_components: int = 16, switch_penalty: float = 50.0,
-                  iters: int = 3, smooth_frames: int = 0, min_frames: int = 300, max_train: int = 30000,
-                  seed: int = 0) -> np.ndarray:
-    """New frame labels (-1 stays -1 = non-speech) after GMM/Viterbi resegmentation."""
+def fit_gmms(x: np.ndarray, labels: np.ndarray, keep, n_components: int = 16, max_train: int = 30000,
+             seed: int = 0) -> list[GaussianMixture]:
+    """One diagonal GMM per speaker in `keep`, trained on the rows of x with that label."""
     rng = np.random.default_rng(seed)
+    gmms = []
+    for k in keep:
+        xk = x[labels == k]
+        if len(xk) > max_train:
+            xk = xk[rng.choice(len(xk), max_train, replace=False)]
+        with warnings.catch_warnings():                # 50 EM iterations are enough here
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            gmms.append(GaussianMixture(n_components=min(n_components, len(xk) // 20 or 1), covariance_type="diag",
+                                        reg_covar=1e-3, max_iter=50, random_state=seed).fit(xk))
+    return gmms
+
+
+def speaker_gmms(feats: np.ndarray, labels: np.ndarray, train_mask: np.ndarray | None = None,
+                 n_components: int = 16, min_frames: int = 300) -> tuple[list[int], list[GaussianMixture]]:
+    """Speaker IDs with >= min_frames training frames and their GMMs (training frames: labels >= 0 & train_mask)."""
+    use = (labels >= 0) if train_mask is None else (labels >= 0) & train_mask
+    keep = [int(k) for k in np.unique(labels[use]) if (labels[use] == k).sum() >= min_frames]
+    return keep, fit_gmms(feats[use], labels[use], keep, n_components)
+
+
+def gmm_resegment(feats: np.ndarray, labels: np.ndarray, n_components: int = 16, switch_penalty: float = 50.0,
+                  iters: int = 3, smooth_frames: int = 0, min_frames: int = 300,
+                  train_mask: np.ndarray | None = None) -> np.ndarray:
+    """New frame labels (-1 stays -1 = non-speech) after GMM/Viterbi resegmentation.
+    `train_mask` (optional) limits the GMM training frames, e.g. to frames without detected overlap."""
     labels = labels.copy()
     speech = labels >= 0
     x = feats[speech]
     for _ in range(iters):
         cur = labels[speech]
-        keep = [k for k in np.unique(cur) if (cur == k).sum() >= min_frames]
+        keep, gmms = speaker_gmms(feats, labels, train_mask, n_components, min_frames)
         if len(keep) <= 1:
             labels[speech] = keep[0] if keep else 0
             break
-        ll = []
-        for k in keep:
-            xk = x[cur == k]
-            if len(xk) > max_train:
-                xk = xk[rng.choice(len(xk), max_train, replace=False)]
-            with warnings.catch_warnings():                # 50 EM iterations are enough here
-                warnings.simplefilter("ignore", ConvergenceWarning)
-                g = GaussianMixture(n_components=min(n_components, len(xk) // 20 or 1), covariance_type="diag",
-                                    reg_covar=1e-3, max_iter=50, random_state=seed).fit(xk)
-            ll.append(g.score_samples(x))
-        path = viterbi(smooth_ll(np.stack(ll, axis=1), smooth_frames), switch_penalty)
-        new = np.asarray(keep)[path]
+        ll = np.stack([g.score_samples(x) for g in gmms], axis=1)
+        new = np.asarray(keep)[viterbi(smooth_ll(ll, smooth_frames), switch_penalty)]
         if np.array_equal(new, cur):
             break
         labels[speech] = new

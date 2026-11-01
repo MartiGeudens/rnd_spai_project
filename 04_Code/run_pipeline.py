@@ -10,6 +10,7 @@ Usage (from 04_Code/):
 """
 import argparse
 import json
+import os
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -55,6 +56,8 @@ def main():
                                                      "tracks": args.tracks, "max_minutes": args.max_minutes},
                                                     indent=2), encoding="utf-8")
     jobs = [(s, t) for t in args.tracks for s in sessions]
+    # Share the CPU cores between the worker processes (torch/BLAS read this at import).
+    os.environ.setdefault("OMP_NUM_THREADS", str(max(1, (os.cpu_count() or 1) // max(1, min(args.jobs, len(jobs))))))
     with ProcessPoolExecutor(max_workers=max(1, min(args.jobs, len(jobs)))) as pool:
         for session, track, sec in pool.map(run_one, *zip(*[(s, t, cfg, args.max_minutes, out_dir)
                                                              for s, t in jobs])):

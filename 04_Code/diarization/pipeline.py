@@ -3,8 +3,13 @@
 Stages (each switched by Config, so every stage can be measured on its own):
   B1  mild VAD-controlled Wiener filter, noise from the VAD pauses     (wiener=true)
   B2  MFCC + deltas, CMVN -> windows inside the VAD -> AHC (cosine, threshold)
+  B1  overlap detection on the raw audio (classifier, diarization/overlap.py)  (overlap != none)
   B3  GMM per cluster + Viterbi resegmentation with a switch penalty   (reseg=true)
+  B3  second speaker in detected overlap: second-best GMM (overlap=second) or SepFormer +
+      Hungarian assignment (overlap=sepformer)
 The output always covers the oracle VAD exactly: every VAD region gets at least one speaker.
+overlap=oracle takes the overlap regions from the reference: a HEADROOM experiment only, not a
+valid system (the rules allow no speaker or overlap information as input).
 """
 from __future__ import annotations
 
@@ -12,10 +17,14 @@ from dataclasses import asdict, dataclass, fields
 
 import numpy as np
 
+from src.analysis_utils import merge
+
+from . import overlap as ov
+from .assign import add_second_best, add_separated, separate
 from .audio import SAMPLE_RATE, load_audio, load_enhanced, load_vad
 from .clustering import ahc
-from .features import HOP_S, cmvn, frame_mask, mfcc, window_embeddings, windows
-from .resegment import gmm_resegment
+from .features import HOP_S, frame_mask, mfcc, window_embeddings, windows
+from .resegment import gmm_resegment, speaker_gmms
 
 
 @dataclass
@@ -40,6 +49,11 @@ class Config:
     switch_penalty: float = 50.0
     reseg_iters: int = 3
     smooth_frames: int = 0
+    # B1/B3 overlap
+    overlap: str = "none"              # none | second | sepformer | oracle (headroom only)
+    ov_threshold: float = 0.5
+    ov_min_s: float = 0.2
+    sep_context: float = 0.5
 
     @classmethod
     def from_overrides(cls, overrides: list[str] | None) -> "Config":
@@ -96,22 +110,54 @@ def labels_to_intervals(vad, labels: np.ndarray) -> dict[str, list]:
 
 
 def diarize(session: str, track: str, cfg: Config, max_minutes: float | None = None) -> dict[str, list]:
-    if cfg.wiener:
-        audio = load_enhanced(session, track, cfg.wiener_min_gain, max_minutes=max_minutes)
-    else:
-        audio = load_audio(session, track, max_minutes=max_minutes)
+    raw = load_audio(session, track, max_minutes=max_minutes)
+    audio = load_enhanced(session, track, cfg.wiener_min_gain, max_minutes=max_minutes) if cfg.wiener else raw
     vad = clip_vad(load_vad(session, track), len(audio) / SAMPLE_RATE)
 
-    feats = mfcc(audio, SAMPLE_RATE, n_mfcc=cfg.n_mfcc, drop_c0=cfg.drop_c0, deltas=cfg.deltas)
-    speech = frame_mask(vad, len(feats))
-    feats = cmvn(feats, speech)
+    def featurize(signal):
+        return mfcc(signal, SAMPLE_RATE, n_mfcc=cfg.n_mfcc, drop_c0=cfg.drop_c0, deltas=cfg.deltas)
 
+    feats = featurize(audio)
+    speech = frame_mask(vad, len(feats))
+    mu, sd = feats[speech].mean(axis=0), feats[speech].std(axis=0) + 1e-8      # CMVN statistics
+    feats = (feats - mu) / sd
+
+    # B1 overlap detection (from the raw audio, before any enhancement)
+    if cfg.overlap == "none":
+        ov_mask = np.zeros(len(feats), dtype=bool)
+    elif cfg.overlap == "oracle":
+        from src.evaluation import load_reference
+        ov_mask = ov.reference_overlap(load_reference(track, session), len(feats)) & speech
+    else:
+        x = ov.detector_features(raw, vad)[: len(feats)]
+        p = ov.posterior(ov.load_model(session), x, speech[: len(x)])
+        ov_mask = ov.detect(np.pad(p, (0, len(feats) - len(p))), speech, cfg.ov_threshold, min_s=cfg.ov_min_s)
+
+    # B2 clustering of windows inside the VAD
     wins = windows(vad, cfg.win_s, cfg.hop_s)
     emb = window_embeddings(feats, wins)
     win_labels = ahc(emb, cfg.threshold, method=cfg.linkage, max_speakers=cfg.max_speakers,
                      min_cluster_frac=cfg.min_cluster_frac)
     labels = frame_labels_from_windows(vad, wins, win_labels, len(feats))
+
+    # B3 resegmentation; speaker models are trained on frames without (detected) overlap
     if cfg.reseg:
         labels = gmm_resegment(feats, labels, cfg.gmm_components, cfg.switch_penalty, cfg.reseg_iters,
-                               cfg.smooth_frames)
-    return labels_to_intervals(vad, labels)
+                               cfg.smooth_frames, train_mask=~ov_mask)
+    out = labels_to_intervals(vad, labels)
+    if cfg.overlap == "none" or not ov_mask.any():
+        return out
+
+    # B3 second speaker in the overlap regions
+    regions = ov.mask_to_regions(ov_mask)
+    keep, gmms = speaker_gmms(feats, labels, ~ov_mask, cfg.gmm_components)
+    if cfg.overlap == "sepformer":
+        tag = f"{'w' if cfg.wiener else 'r'}{cfg.overlap}{cfg.ov_threshold:g}c{cfg.sep_context:g}"
+        sources = separate(session, track, audio, regions, tag, cfg.sep_context)
+        labels2 = add_separated(labels, regions, sources, keep, gmms, lambda sig: (featurize(sig) - mu) / sd)
+        out = labels_to_intervals(vad, labels)
+    else:                                                    # second, oracle
+        labels2 = add_second_best(labels, regions, keep, gmms, feats)
+    for spk, ivs in labels_to_intervals(vad, labels2).items():
+        out[spk] = merge(out.get(spk, []) + ivs)
+    return out
