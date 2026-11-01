@@ -26,10 +26,9 @@ import numpy as np
 
 # ============================================================================ 1. paths
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DATASET_ROOT = Path(os.environ.get("EAR1_DATASET_ROOT", PROJECT_ROOT.parent / "Dataset"))
-OUT_DIR = PROJECT_ROOT / "outputs" / "dataset_analysis"
-TRACK_DEVICES = ("D1", "R1")        # D1 = Fixed-Array track input, R1 = Moving-Array track input
+# Paths and track names come from src/config.py (dataset root: --data-root, EAR1_DATASET_ROOT or the default).
+from .config import ANALYSIS_DIR as OUT_DIR  # noqa: E402
+from .config import DATASET_ROOT, PROJECT_ROOT, SET_FOLDERS, TRACK_DEVICES  # noqa: E402,F401
 
 
 def setup_console() -> None:
@@ -77,13 +76,20 @@ DEVICE_RE = re.compile(r"^[DHR]\d+$", re.IGNORECASE)
 DEVICE_KIND = {"D": "fixed far-field mic", "H": "table mic", "R": "moving mic"}
 
 
+def _set_folders(data_root) -> list[Path]:
+    """The existing set folders ("Development set", "Training set", or the older "Train&Dev")."""
+    folders = [Path(data_root) / name for name in SET_FOLDERS if (Path(data_root) / name).is_dir()]
+    if not folders:
+        raise SystemExit(f"No session folders found in {data_root} (expected one of: {', '.join(SET_FOLDERS)}). "
+                         "Pass --data-root or set EAR1_DATASET_ROOT.")
+    return folders
+
+
 def list_sessions(data_root=DATASET_ROOT, only=None) -> list[str]:
     """Session folder names, sorted by date and then take number (20260909-2 before 20260909-10)."""
-    root = Path(data_root) / "Train&Dev"
-    if not root.is_dir():
-        raise SystemExit(f"Dataset folder not found: {root}")
-    names = [p.name for p in root.iterdir() if p.is_dir() and SESSION_RE.match(p.name)]
-    names.sort(key=lambda n: (int(n.split("-")[0]), int(n.split("-")[1])))
+    names = sorted({p.name for root in _set_folders(data_root) for p in root.iterdir()
+                    if p.is_dir() and SESSION_RE.match(p.name)},
+                   key=lambda n: (int(n.split("-")[0]), int(n.split("-")[1])))
     if only:
         unknown = sorted(set(only) - set(names))
         if unknown:
@@ -93,7 +99,11 @@ def list_sessions(data_root=DATASET_ROOT, only=None) -> list[str]:
 
 
 def session_dir(data_root, session: str) -> Path:
-    return Path(data_root) / "Train&Dev" / session
+    """Folder of one session, in whichever set folder it is."""
+    for root in _set_folders(data_root):
+        if (root / session).is_dir():
+            return root / session
+    raise SystemExit(f"Session {session} not found under {data_root}")
 
 
 def find_file(folder: Path | None, stem: str, ext: str) -> Path | None:
