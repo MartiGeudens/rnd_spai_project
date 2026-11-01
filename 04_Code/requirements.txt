@@ -1,6 +1,13 @@
 # Install with:  python -m pip install -r requirements.txt
+# CPU-only PyTorch (smaller download), install first:
+#   python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 numpy
 scipy          # spectra (welch, spectrogram) and the speaker pairing in the DER computation
 pandas
 soundfile
 matplotlib
+scikit-learn   # agglomerative clustering, GMMs
+librosa        # MFCC features
+torch          # SepFormer (via SpeechBrain)
+torchaudio     # resampling
+speechbrain    # pretrained SepFormer separation models
