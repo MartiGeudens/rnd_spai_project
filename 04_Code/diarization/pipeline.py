@@ -1,6 +1,7 @@
 """The diarization pipeline for one recording: audio + oracle VAD -> {anonymous speaker: intervals}.
 
 Stages (each switched by Config, so every stage can be measured on its own):
+  B1  mild VAD-controlled Wiener filter, noise from the VAD pauses     (wiener=true)
   B2  MFCC + deltas, CMVN -> windows inside the VAD -> AHC (cosine, threshold)
   B3  GMM per cluster + Viterbi resegmentation with a switch penalty   (reseg=true)
 The output always covers the oracle VAD exactly: every VAD region gets at least one speaker.
@@ -11,7 +12,7 @@ from dataclasses import asdict, dataclass, fields
 
 import numpy as np
 
-from .audio import SAMPLE_RATE, load_audio, load_vad
+from .audio import SAMPLE_RATE, load_audio, load_enhanced, load_vad
 from .clustering import ahc
 from .features import HOP_S, cmvn, frame_mask, mfcc, window_embeddings, windows
 from .resegment import gmm_resegment
@@ -19,6 +20,9 @@ from .resegment import gmm_resegment
 
 @dataclass
 class Config:
+    # B1 enhancement
+    wiener: bool = False
+    wiener_min_gain: float = 0.3
     # B2 features
     n_mfcc: int = 20
     drop_c0: bool = True
@@ -92,7 +96,10 @@ def labels_to_intervals(vad, labels: np.ndarray) -> dict[str, list]:
 
 
 def diarize(session: str, track: str, cfg: Config, max_minutes: float | None = None) -> dict[str, list]:
-    audio = load_audio(session, track, max_minutes=max_minutes)
+    if cfg.wiener:
+        audio = load_enhanced(session, track, cfg.wiener_min_gain, max_minutes=max_minutes)
+    else:
+        audio = load_audio(session, track, max_minutes=max_minutes)
     vad = clip_vad(load_vad(session, track), len(audio) / SAMPLE_RATE)
 
     feats = mfcc(audio, SAMPLE_RATE, n_mfcc=cfg.n_mfcc, drop_c0=cfg.drop_c0, deltas=cfg.deltas)

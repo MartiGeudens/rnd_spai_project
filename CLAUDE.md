@@ -151,6 +151,10 @@ Evaluation (system RTTMs in `<hyp-dir>/<track>/<session>.rttm`, file ID `<sessio
 | 0 | Oracle VAD as one speaker (`max_speakers=1`) | 51.5 | 51.5 | 50.0 | 49.9 |
 | 1 | MFCC+Δ+ΔΔ, CMVN, 1.5 s windows, AHC cosine/average (`threshold=1.0`) | 54.2 | 57.3 | 42.2 | 43.3 |
 | 2 | + GMM(16)/Viterbi resegmentation (`reseg=true switch_penalty=200`) | 53.1 | 51.4 | 25.1 | 39.6 |
+| 3 | + mild Wiener, gain floor 0.3 (`wiener=true`), penalty re-tuned to 100 | 44.3 | 47.3 | 17.4 | 41.8 |
 
 Notes: MFCC window statistics separate speakers poorly (ARI ~0.2–0.3 with the oracle speaker
 count on tune). Tune sessions have much more overlap (miss 22.8 %) than hold-out (4.3 %).
+The AHC threshold is a cliff: >= 1.1 gives one speaker everywhere. A strong Wiener filter
+(gain floor 0.1) hurts. The Wiener cache is `04_Code/data/wiener16k/` (~1.3 GB for 2 gain floors);
+at 16 kHz the filter takes ~10 s per recording (at 48 kHz it needs ~8 GB RAM and swaps).
