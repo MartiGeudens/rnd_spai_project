@@ -23,7 +23,7 @@ from src.analysis_utils import merge
 from . import overlap as ov
 from .assign import add_second_best, add_separated, separate
 from .audio import SAMPLE_RATE, load_audio, load_enhanced, load_vad
-from .clustering import ahc
+from .clustering import ahc, spectral
 from .embeddings import ecapa_embeddings
 from .features import HOP_S, frame_mask, mfcc, window_embeddings, windows
 from .resegment import gmm_resegment, speaker_gmms
@@ -42,6 +42,7 @@ class Config:
     hop_s: float = 0.75
     embed: str = "mfcc"                # mfcc (window statistics) | ecapa (pretrained ECAPA-TDNN)
     # B2 clustering
+    cluster: str = "ahc"               # ahc (distance threshold) | spectral (NME-SC, eigengap speaker count)
     threshold: float = 0.9
     linkage: str = "average"
     max_speakers: int = 10
@@ -143,8 +144,11 @@ def diarize(session: str, track: str, cfg: Config, max_minutes: float | None = N
         emb = ecapa_embeddings(session, track, audio, wins, tag)
     else:
         emb = window_embeddings(feats, wins)
-    win_labels = ahc(emb, cfg.threshold, method=cfg.linkage, max_speakers=cfg.max_speakers,
-                     min_cluster_frac=cfg.min_cluster_frac)
+    if cfg.cluster == "spectral":
+        win_labels, _ = spectral(emb, min(cfg.max_speakers, 8), min_cluster_frac=cfg.min_cluster_frac)
+    else:
+        win_labels = ahc(emb, cfg.threshold, method=cfg.linkage, max_speakers=cfg.max_speakers,
+                         min_cluster_frac=cfg.min_cluster_frac)
     labels = frame_labels_from_windows(vad, wins, win_labels, len(feats))
 
     # B3 resegmentation; speaker models are trained on frames without (detected) overlap
