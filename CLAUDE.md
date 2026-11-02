@@ -83,15 +83,20 @@ Plan document: `03_Literature/Claude/ESD-ON_pipeline_plan.md`.
   src/evaluation.py           scoring of system RTTMs per session/track, results CSV
   evaluate.py                 CLI for src/evaluation.py
   run_pipeline.py             run the pipeline on sessions/tracks, score, log
-  diarization/                the pipeline: audio.py (16 kHz cache, oracle VAD), features.py (MFCC,
-                              CMVN, windows), clustering.py (AHC), resegment.py (GMM + Viterbi),
+  diarization/                the pipeline: audio.py (16 kHz cache, Wiener cache, oracle VAD),
+                              features.py (MFCC, CMVN, windows), clustering.py (AHC),
+                              resegment.py (GMM + Viterbi), overlap.py (overlap detector),
+                              assign.py (2nd speaker: second-best GMM or SepFormer + Hungarian),
                               pipeline.py (Config + diarize())
+  scripts/train_overlap.py    trains the overlap detector on the tune split
   scripts/eval_checks.py      sanity checks of the harness
   scripts/dataset_analysis/   dataset analysis scripts (reference.py builds the reference RTTMs)
   outputs/dataset_analysis/   reference/<track>/<session>.rttm, uem/, vad/ (gitignored;
                               ignore reference/*/ALL.rttm, it concatenates all sessions)
   outputs/systems/<name>/     system RTTMs <track>/<session>.rttm (gitignored)
-  data/                       16 kHz dev-set cache (gitignored)
+  outputs/models/overlap/     overlap detector models (gitignored)
+  data/                       dev-set caches (gitignored): cache16k/, wiener16k/, sepformer16k/,
+                              pretrained_models/ (SepFormer, downloaded by SpeechBrain)
   results/                    DER result tables (tracked)
 ```
 
@@ -127,6 +132,11 @@ Pipeline (writes `outputs/systems/<name>/<track>/<session>.rttm`, scores, logs t
 - Config keys (`--set key=value`): see `Config` in `04_Code/diarization/pipeline.py`.
 - `--no-log` for sweeps; log only the runs that belong in the ablation table.
 - First run of a dev recording fills the 16 kHz cache `04_Code/data/cache16k/` (~640 MB in total).
+- `overlap=second|sepformer` needs the detector models: `../.venv/Scripts/python.exe scripts/train_overlap.py`
+  (~1.5 min). Tune sessions use a leave-one-session-out model, all others the all-tune model.
+- `overlap=sepformer` is slow on CPU (~10 min per full recording, ~real time); separated signals are
+  cached in `data/sepformer16k/`, so a rerun or an interrupted run reuses them. Use `--jobs 2` (RAM).
+- `overlap=oracle` uses reference overlap regions: **headroom only, never a valid system**.
 
 Evaluation (system RTTMs in `<hyp-dir>/<track>/<session>.rttm`, file ID `<session>_<track>`):
 
@@ -152,9 +162,20 @@ Evaluation (system RTTMs in `<hyp-dir>/<track>/<session>.rttm`, file ID `<sessio
 | 1 | MFCC+Δ+ΔΔ, CMVN, 1.5 s windows, AHC cosine/average (`threshold=1.0`) | 54.2 | 57.3 | 42.2 | 43.3 |
 | 2 | + GMM(16)/Viterbi resegmentation (`reseg=true switch_penalty=200`) | 53.1 | 51.4 | 25.1 | 39.6 |
 | 3 | + mild Wiener, gain floor 0.3 (`wiener=true`), penalty re-tuned to 100 | 44.3 | 47.3 | 17.4 | 41.8 |
+| 4a | + overlap detector, 2nd speaker = second-best GMM (`overlap=second`) | 45.3 | 46.5 | 21.9 | 43.3 |
+| 4b | + overlap detector, SepFormer (whamr16k) + Hungarian assignment (`overlap=sepformer`) | 45.2 | 47.1 | 22.3 | 43.8 |
+| H | Headroom (not valid): oracle overlap regions, second-best GMM (`overlap=oracle`) | 32.0 | 34.5 | 16.3 | 40.4 |
 
 Notes: MFCC window statistics separate speakers poorly (ARI ~0.2–0.3 with the oracle speaker
 count on tune). Tune sessions have much more overlap (miss 22.8 %) than hold-out (4.3 %).
 The AHC threshold is a cliff: >= 1.1 gives one speaker everywhere. A strong Wiener filter
 (gain floor 0.1) hurts. The Wiener cache is `04_Code/data/wiener16k/` (~1.3 GB for 2 gain floors);
 at 16 kHz the filter takes ~10 s per recording (at 48 kHz it needs ~8 GB RAM and swaps).
+Overlap detector (frame F1, threshold 0.5): ~0.4–0.5 on the overlap-rich tune sessions (precision
+0.65–0.83), poor on hold-out (little overlap there), so it mostly adds false alarms on hold-out.
+SepFormer (4b) gives no gain over second-best GMM (4a): the bottleneck is speaker modelling
+(confusion 24–37 %), not separation. It takes ~10–25 min per recording on CPU (cached in
+`04_Code/data/sepformer16k/`).
+The training set is online-only in OneDrive; the detector is therefore trained on the tune split.
+Pretrained model used: SepFormer `speechbrain/sepformer-whamr16k` (SpeechBrain; cite Subakan et al.,
+"Attention is all you need in speech separation", ICASSP 2021).
