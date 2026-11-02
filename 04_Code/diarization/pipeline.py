@@ -2,7 +2,8 @@
 
 Stages (each switched by Config, so every stage can be measured on its own):
   B1  mild VAD-controlled Wiener filter, noise from the VAD pauses     (wiener=true)
-  B2  MFCC + deltas, CMVN -> windows inside the VAD -> AHC (cosine, threshold)
+  B2  MFCC + deltas, CMVN -> windows inside the VAD -> window embeddings (MFCC statistics or
+      pretrained ECAPA, embed=ecapa) -> AHC (cosine, threshold)
   B1  overlap detection on the raw audio (classifier, diarization/overlap.py)  (overlap != none)
   B3  GMM per cluster + Viterbi resegmentation with a switch penalty   (reseg=true)
   B3  second speaker in detected overlap: second-best GMM (overlap=second) or SepFormer +
@@ -23,6 +24,7 @@ from . import overlap as ov
 from .assign import add_second_best, add_separated, separate
 from .audio import SAMPLE_RATE, load_audio, load_enhanced, load_vad
 from .clustering import ahc
+from .embeddings import ecapa_embeddings
 from .features import HOP_S, frame_mask, mfcc, window_embeddings, windows
 from .resegment import gmm_resegment, speaker_gmms
 
@@ -38,6 +40,7 @@ class Config:
     deltas: bool = True
     win_s: float = 1.5
     hop_s: float = 0.75
+    embed: str = "mfcc"                # mfcc (window statistics) | ecapa (pretrained ECAPA-TDNN)
     # B2 clustering
     threshold: float = 0.9
     linkage: str = "average"
@@ -135,7 +138,11 @@ def diarize(session: str, track: str, cfg: Config, max_minutes: float | None = N
 
     # B2 clustering of windows inside the VAD
     wins = windows(vad, cfg.win_s, cfg.hop_s)
-    emb = window_embeddings(feats, wins)
+    if cfg.embed == "ecapa":
+        tag = f"w{cfg.wiener_min_gain:g}" if cfg.wiener else "raw"
+        emb = ecapa_embeddings(session, track, audio, wins, tag)
+    else:
+        emb = window_embeddings(feats, wins)
     win_labels = ahc(emb, cfg.threshold, method=cfg.linkage, max_speakers=cfg.max_speakers,
                      min_cluster_frac=cfg.min_cluster_frac)
     labels = frame_labels_from_windows(vad, wins, win_labels, len(feats))
