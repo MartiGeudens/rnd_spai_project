@@ -84,7 +84,7 @@ Plan document: `03_Literature/Claude/ESD-ON_pipeline_plan.md`.
   evaluate.py                 CLI for src/evaluation.py
   run_pipeline.py             run the pipeline on sessions/tracks, score, log
   diarization/                the pipeline: audio.py (16 kHz cache, Wiener cache, oracle VAD),
-                              features.py (MFCC, CMVN, windows), clustering.py (AHC),
+                              features.py (MFCC, CMVN, windows), clustering.py (AHC, spectral),
                               resegment.py (GMM + Viterbi), embeddings.py (ECAPA),
                               overlap.py (overlap detector),
                               assign.py (2nd speaker: second-best GMM or SepFormer + Hungarian),
@@ -165,8 +165,10 @@ Evaluation (system RTTMs in `<hyp-dir>/<track>/<session>.rttm`, file ID `<sessio
 | 3 | + mild Wiener, gain floor 0.3 (`wiener=true`), penalty re-tuned to 100 | 44.3 | 47.3 | 17.4 | 41.8 |
 | 4a | + overlap detector, 2nd speaker = second-best GMM (`overlap=second`) | 45.3 | 46.5 | 21.9 | 43.3 |
 | 4b | + overlap detector, SepFormer (whamr16k) + Hungarian assignment (`overlap=sepformer`) | 45.2 | 47.1 | 22.3 | 43.8 |
-| 5 | Row 3 with ECAPA window embeddings instead of MFCC statistics, no reseg (`embed=ecapa threshold=1.0 reseg=false`) | **37.1** | 36.7 | **17.0** | **20.7** |
-| 5a | Row 5 + overlap detector, second-best GMM (`overlap=second`) | 37.8 | **35.9** | 21.6 | 23.6 |
+| 5 | Row 3 with ECAPA window embeddings instead of MFCC statistics, no reseg (`embed=ecapa threshold=1.0 reseg=false`) | 37.1 | 36.7 | 17.0 | 20.7 |
+| 5a | Row 5 + overlap detector, second-best GMM (`overlap=second`) | 37.8 | 35.9 | 21.6 | 23.6 |
+| 6 | Row 5 with NME spectral clustering, eigengap speaker count (`cluster=spectral`) | **35.4** | 35.5 | **6.5** | **9.0** |
+| 6a | Row 6 + overlap detector, second-best GMM (`overlap=second`) | 36.3 | **34.9** | 11.0 | 11.9 |
 | H | Headroom (not valid): oracle overlap regions, second-best GMM (`overlap=oracle`) | 32.0 | 34.5 | 16.3 | 40.4 |
 
 Notes: MFCC window statistics separate speakers poorly (ARI ~0.2–0.3 with the oracle speaker
@@ -184,6 +186,9 @@ vs 0.01–0.44) and closes most of the D1/R1 gap on hold-out. Its embeddings are
 L2-normalised, so cosine distances sit near 1: threshold cliff, 1.0–1.02 best, >= 1.06 collapses.
 GMM reseg on top of ECAPA hurts slightly. The speaker count is still underestimated (8 → 2).
 ECAPA cache: `04_Code/data/ecapa16k/` (small); ~1–2 min per recording on CPU the first time.
+Spectral clustering (row 6, NME-SC: Park et al., IEEE SPL 2019) estimates the speaker count from
+the eigengap, with no threshold to tune. It finds 3–6 speakers on hold-out (ref 4/4/7) but still
+2 for the 8-speaker tune session 20260924-5. Tune is now dominated by miss (overlap, 22.8 %).
 The training set is online-only in OneDrive; the detector is therefore trained on the tune split.
 Pretrained model used: SepFormer `speechbrain/sepformer-whamr16k` (SpeechBrain; cite Subakan et al.,
 "Attention is all you need in speech separation", ICASSP 2021). ECAPA-TDNN
