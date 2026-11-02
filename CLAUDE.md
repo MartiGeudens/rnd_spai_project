@@ -96,8 +96,8 @@ Plan document: `03_Literature/Claude/ESD-ON_pipeline_plan.md`.
                               ignore reference/*/ALL.rttm, it concatenates all sessions)
   outputs/systems/<name>/     system RTTMs <track>/<session>.rttm (gitignored)
   outputs/models/overlap/     overlap detector models (gitignored)
-  data/                       dev-set caches (gitignored): cache16k/, wiener16k/, sepformer16k/, ecapa16k/,
-                              pretrained_models/ (SepFormer, ECAPA; downloaded by SpeechBrain)
+  data/                       dev-set caches (gitignored): cache16k/, wiener16k/, sepformer16k/, ecapa16k/, pyannote16k/,
+                              pretrained_models/ (SepFormer, ECAPA, pyannote)
   results/                    DER result tables (tracked)
 ```
 
@@ -138,6 +138,9 @@ Pipeline (writes `outputs/systems/<name>/<track>/<session>.rttm`, scores, logs t
 - `overlap=sepformer` is slow on CPU (~10 min per full recording, ~real time); separated signals are
   cached in `data/sepformer16k/`, so a rerun or an interrupted run reuses them. Use `--jobs 2` (RAM).
 - `overlap=oracle` uses reference overlap regions: **headroom only, never a valid system**.
+- `ov_detector=pyannote` uses the gated model `pyannote/segmentation-3.0`: accept its terms on
+  huggingface.co and log in once with `.venv/Scripts/hf.exe auth login` (Read token; never commit it).
+  Posteriors are cached in `data/pyannote16k/` (~20 s per recording on CPU the first time).
 
 Evaluation (system RTTMs in `<hyp-dir>/<track>/<session>.rttm`, file ID `<session>_<track>`):
 
@@ -167,8 +170,9 @@ Evaluation (system RTTMs in `<hyp-dir>/<track>/<session>.rttm`, file ID `<sessio
 | 4b | + overlap detector, SepFormer (whamr16k) + Hungarian assignment (`overlap=sepformer`) | 45.2 | 47.1 | 22.3 | 43.8 |
 | 5 | Row 3 with ECAPA window embeddings instead of MFCC statistics, no reseg (`embed=ecapa threshold=1.0 reseg=false`) | 37.1 | 36.7 | 17.0 | 20.7 |
 | 5a | Row 5 + overlap detector, second-best GMM (`overlap=second`) | 37.8 | 35.9 | 21.6 | 23.6 |
-| 6 | Row 5 with NME spectral clustering, eigengap speaker count (`cluster=spectral`) | **35.4** | 35.5 | **6.5** | **9.0** |
-| 6a | Row 6 + overlap detector, second-best GMM (`overlap=second`) | 36.3 | **34.9** | 11.0 | 11.9 |
+| 6 | Row 5 with NME spectral clustering, eigengap speaker count (`cluster=spectral`) | 35.4 | 35.5 | **6.5** | **9.0** |
+| 6a | Row 6 + overlap detector, second-best GMM (`overlap=second`) | 36.3 | 34.9 | 11.0 | 11.9 |
+| 7 | Row 6 + pyannote segmentation-3.0 overlap detection, second-best GMM (`overlap=second ov_detector=pyannote ov_threshold=0.4`) | **31.3** | **31.0** | 6.7 | 9.3 |
 | H | Headroom (not valid): oracle overlap regions, second-best GMM (`overlap=oracle`) | 32.0 | 34.5 | 16.3 | 40.4 |
 
 Notes: MFCC window statistics separate speakers poorly (ARI ~0.2–0.3 with the oracle speaker
@@ -189,7 +193,12 @@ ECAPA cache: `04_Code/data/ecapa16k/` (small); ~1–2 min per recording on CPU t
 Spectral clustering (row 6, NME-SC: Park et al., IEEE SPL 2019) estimates the speaker count from
 the eigengap, with no threshold to tune. It finds 3–6 speakers on hold-out (ref 4/4/7) but still
 2 for the 8-speaker tune session 20260924-5. Tune is now dominated by miss (overlap, 22.8 %).
+pyannote overlap detection (row 7) has frame F1 0.65–0.72 on the tune sessions at threshold 0.3 (own
+classifier 0.32–0.51) and halves the tune miss (22.8 → 12.8 %), but confusion rises (second-best GMM
+picks the wrong 2nd speaker). Hold-out has little overlap, so it stays at row-6 level there.
 The training set is online-only in OneDrive; the detector is therefore trained on the tune split.
 Pretrained model used: SepFormer `speechbrain/sepformer-whamr16k` (SpeechBrain; cite Subakan et al.,
 "Attention is all you need in speech separation", ICASSP 2021). ECAPA-TDNN
 `speechbrain/spkrec-ecapa-voxceleb` (cite Desplanques et al., "ECAPA-TDNN", Interspeech 2020).
+pyannote `pyannote/segmentation-3.0` (cite Plaquet & Bredin, "Powerset multi-class cross entropy loss
+for neural speaker diarization", Interspeech 2023; Bredin, "pyannote.audio 2.1", Interspeech 2023).

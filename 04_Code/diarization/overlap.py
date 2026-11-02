@@ -16,8 +16,8 @@ import numpy as np
 from scipy.ndimage import median_filter
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-from src.analysis_utils import count_profile
-from src.config import OUTPUTS_DIR, TUNE_SESSIONS
+from src.analysis_utils import count_profile, recording_id
+from src.config import DATA_CACHE_DIR, DEV_SESSIONS, OUTPUTS_DIR, TUNE_SESSIONS
 
 from .audio import SAMPLE_RATE
 from .features import HOP_S, cmvn, frame_mask, mfcc
@@ -97,3 +97,44 @@ def mask_to_regions(mask: np.ndarray) -> list[tuple[float, float]]:
 def save_model(model, name: str) -> None:
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, MODEL_DIR / f"{name}.joblib")
+
+
+# Pretrained alternative: pyannote/segmentation-3.0 (Plaquet & Bredin, "Powerset multi-class cross
+# entropy loss for neural speaker diarization", Interspeech 2023). It predicts, per ~17 ms frame of a
+# 10 s chunk, a powerset class {none, 1, 2, 3, 1+2, 1+3, 2+3}; P(overlap) = sum of the 3 pair classes,
+# averaged over the overlapping chunks. Gated on Hugging Face (needs a token, see CLAUDE.md).
+PYANNOTE_MODEL = "pyannote/segmentation-3.0"
+PYANNOTE_DIR = DATA_CACHE_DIR / "pyannote16k"
+_segmenter = None
+
+
+def pyannote_posterior(session: str, track: str, audio: np.ndarray, n_frames: int, step: float = 1.0) -> np.ndarray:
+    """P(overlap) per 10 ms frame from the pyannote segmentation model; cached for dev sessions."""
+    global _segmenter
+    path = PYANNOTE_DIR / f"{recording_id(session, track)}_s{step:g}.npy"
+    if path.is_file():
+        p = np.load(path)
+    else:
+        import torch
+        from pyannote.audio import Inference, Model
+        if _segmenter is None:
+            model = Model.from_pretrained(PYANNOTE_MODEL, cache_dir=str(DATA_CACHE_DIR / "pretrained_models" / "pyannote"))
+            _segmenter = Inference(model, step=step, skip_aggregation=True, skip_conversion=True)
+        out = _segmenter({"waveform": torch.from_numpy(audio.astype(np.float32))[None], "sample_rate": SAMPLE_RATE})
+        chunks, frames = out.data.shape[:2]
+        dur = _segmenter.model.specifications.duration
+        n = int(np.ceil(len(audio) / SAMPLE_RATE / HOP_S))
+        acc, cnt = np.zeros(n), np.zeros(n)
+        for c in range(chunks):
+            t = out.sliding_window[c].start + (np.arange(frames) + 0.5) * dur / frames
+            idx = np.round(t / HOP_S).astype(int)
+            ok = idx < n
+            pov = np.exp(out.data[c, :, 4:]).sum(axis=1)
+            np.add.at(acc, idx[ok], pov[ok])
+            np.add.at(cnt, idx[ok], 1)
+        filled = cnt > 0                               # 10 ms grid is finer than ~17 ms: interpolate gaps
+        p = np.interp(np.arange(n), np.flatnonzero(filled), acc[filled] / cnt[filled]).astype(np.float32)
+        if session in DEV_SESSIONS:
+            PYANNOTE_DIR.mkdir(parents=True, exist_ok=True)
+            np.save(path, p)
+    return np.pad(p, (0, max(0, n_frames - len(p))))[:n_frames]

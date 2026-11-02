@@ -55,6 +55,7 @@ class Config:
     smooth_frames: int = 0
     # B1/B3 overlap
     overlap: str = "none"              # none | second | sepformer | oracle (headroom only)
+    ov_detector: str = "clf"           # clf (own MFCC classifier) | pyannote (segmentation-3.0)
     ov_threshold: float = 0.5
     ov_min_s: float = 0.2
     sep_context: float = 0.5
@@ -133,9 +134,13 @@ def diarize(session: str, track: str, cfg: Config, max_minutes: float | None = N
         from src.evaluation import load_reference
         ov_mask = ov.reference_overlap(load_reference(track, session), len(feats)) & speech
     else:
-        x = ov.detector_features(raw, vad)[: len(feats)]
-        p = ov.posterior(ov.load_model(session), x, speech[: len(x)])
-        ov_mask = ov.detect(np.pad(p, (0, len(feats) - len(p))), speech, cfg.ov_threshold, min_s=cfg.ov_min_s)
+        if cfg.ov_detector == "pyannote":
+            p = ov.pyannote_posterior(session, track, raw, len(feats))
+        else:
+            x = ov.detector_features(raw, vad)[: len(feats)]
+            p = ov.posterior(ov.load_model(session), x, speech[: len(x)])
+            p = np.pad(p, (0, len(feats) - len(p)))
+        ov_mask = ov.detect(p, speech, cfg.ov_threshold, min_s=cfg.ov_min_s)
 
     # B2 clustering of windows inside the VAD
     wins = windows(vad, cfg.win_s, cfg.hop_s)

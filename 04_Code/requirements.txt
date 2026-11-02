@@ -11,4 +11,5 @@ librosa        # MFCC features
 torch          # SepFormer (via SpeechBrain)
 torchaudio     # resampling
 speechbrain    # pretrained SepFormer separation models
+pyannote.audio    # pretrained segmentation-3.0 overlap detection (gated model, needs HF token)
 pyannote.metrics  # optional: independent DER cross-check in scripts/eval_checks.py
