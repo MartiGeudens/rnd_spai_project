@@ -70,6 +70,7 @@ Root: `<home>/OneDrive - KU Leuven/Gus Hoebrechts's files - Full Dataset` (see "
   Start with short runs (one session or the first 5 minutes).
 
 Plan document: `03_Literature/Claude/ESD-ON_pipeline_plan.md`.
+M04 decision note (results, findings, proposal): `03_Literature/Claude/M04_decision_note.md`.
 
 ## Repository layout
 
@@ -196,9 +197,13 @@ the eigengap, with no threshold to tune. It finds 3–6 speakers on hold-out (re
 pyannote overlap detection (row 7) has frame F1 0.65–0.72 on the tune sessions at threshold 0.3 (own
 classifier 0.32–0.51) and halves the tune miss (22.8 → 12.8 %), but confusion rises (second-best GMM
 picks the wrong 2nd speaker). Hold-out has little overlap, so it stays at row-6 level there.
+WeSpeaker ResNet34 embeddings (`embed=wespeaker`, `pyannote/wespeaker-voxceleb-resnet34-LM`) and longer
+ECAPA windows (2 s, 3 s) give no gain on tune (32.1–32.5 % D1) and the same speaker counts. Cause of the
+undercount: in the 2-speaker tune sessions two speakers hold 85–86 % of the speech, the others 1–9 % each,
+so they never form a cluster; mean-centring of the embeddings is not the cause (tested).
 The training set is online-only in OneDrive; the detector is therefore trained on the tune split.
 Pretrained model used: SepFormer `speechbrain/sepformer-whamr16k` (SpeechBrain; cite Subakan et al.,
 "Attention is all you need in speech separation", ICASSP 2021). ECAPA-TDNN
 `speechbrain/spkrec-ecapa-voxceleb` (cite Desplanques et al., "ECAPA-TDNN", Interspeech 2020).
 pyannote `pyannote/segmentation-3.0` (cite Plaquet & Bredin, "Powerset multi-class cross entropy loss
-for neural speaker diarization", Interspeech 2023; Bredin, "pyannote.audio 2.1", Interspeech 2023).
+for neural speaker diarization", Interspeech 2023; Bredin, "pyannote.audio 2.1", Interspeech 2023). WeSpeaker (tested only; cite Wang et al., "Wespeaker", ICASSP 2023).

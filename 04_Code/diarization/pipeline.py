@@ -40,7 +40,7 @@ class Config:
     deltas: bool = True
     win_s: float = 1.5
     hop_s: float = 0.75
-    embed: str = "mfcc"                # mfcc (window statistics) | ecapa (pretrained ECAPA-TDNN)
+    embed: str = "mfcc"                # mfcc (window statistics) | ecapa (pretrained ECAPA-TDNN) | wespeaker (ResNet34)
     # B2 clustering
     cluster: str = "ahc"               # ahc (distance threshold) | spectral (NME-SC, eigengap speaker count)
     threshold: float = 0.9
@@ -144,9 +144,9 @@ def diarize(session: str, track: str, cfg: Config, max_minutes: float | None = N
 
     # B2 clustering of windows inside the VAD
     wins = windows(vad, cfg.win_s, cfg.hop_s)
-    if cfg.embed == "ecapa":
+    if cfg.embed in ("ecapa", "wespeaker"):
         tag = f"w{cfg.wiener_min_gain:g}" if cfg.wiener else "raw"
-        emb = ecapa_embeddings(session, track, audio, wins, tag)
+        emb = ecapa_embeddings(session, track, audio, wins, tag, model=cfg.embed)
     else:
         emb = window_embeddings(feats, wins)
     if cfg.cluster == "spectral":
