@@ -95,6 +95,7 @@ branch `archive/beyond-plan`.
                               pipeline.py (Config + diarize())
   scripts/train_overlap.py    trains the overlap detector on the tune split
   scripts/sepformer3_demo.py  input/output demo of the 3-speaker SepFormer on one excerpt
+  scripts/sepformer_prefilter_test.py  SepFormer after Wiener / high-pass pre-filters (results/sepformer_prefilter.csv)
   scripts/eval_checks.py      sanity checks of the harness
   scripts/dataset_analysis/   dataset analysis scripts (reference.py builds the reference RTTMs)
   outputs/dataset_analysis/   reference/<track>/<session>.rttm, uem/, vad/ (gitignored;
@@ -184,6 +185,9 @@ Overlap detector (frame F1, threshold 0.5): ~0.4–0.5 on the overlap-rich tune 
 SepFormer (4b) gives no gain over second-best GMM (4a): the bottleneck is speaker modelling
 (confusion 24–37 %), not separation. It takes ~10–25 min per recording on CPU (cached in
 `04_Code/data/sepformer16k/`).
+Pre-filtering before SepFormer (Wiener 0.3 / 0.1, 100 Hz high-pass, both; 6 three-speaker excerpts per track,
+label-based activity score) changes nothing (differences <= 0.02). `sepformer-wsj03mix` (3 outputs) barely
+separates (outputs correlate 0.6–0.8 with each other); `sepformer-whamr16k` (2 outputs) does (0.06–0.27).
 The training set is online-only in OneDrive; the detector is therefore trained on the tune split.
 Pretrained model used: SepFormer `speechbrain/sepformer-whamr16k` (SpeechBrain; cite Subakan et al.,
 "Attention is all you need in speech separation", ICASSP 2021); 3-speaker demo: `speechbrain/sepformer-wsj03mix`
