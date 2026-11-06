@@ -90,9 +90,12 @@ Goal: the agreed implementation, not the lowest DER. Do not add methods outside 
                               features.py (MFCC, CMVN, windows), clustering.py (AHC),
                               resegment.py (GMM + Viterbi), overlap.py (overlap detector),
                               assign.py (2nd speaker: second-best GMM or SepFormer + Hungarian),
-                              pipeline.py (Config + diarize())
+                              pipeline.py (Config + diarize()),
+                              separate_windows.py (B1: whole recording in 2 s windows through SepFormer)
   scripts/train_overlap.py    trains the overlap detector on the tune split
   scripts/sepformer3_demo.py  input/output demo of the 3-speaker SepFormer on one excerpt
+  scripts/export_separated.py separated 2 s segments as WAV + segments.csv (outputs/separated/, input for MFCC)
+  scripts/sepwin_score.py     label-based score of the windowed separation (results/sepwin_scores.csv)
   scripts/sepformer_prefilter_test.py  SepFormer after Wiener / high-pass pre-filters (results/sepformer_prefilter.csv)
   scripts/eval_checks.py      sanity checks of the harness
   scripts/dataset_analysis/   dataset analysis scripts (reference.py builds the reference RTTMs)
@@ -100,7 +103,7 @@ Goal: the agreed implementation, not the lowest DER. Do not add methods outside 
                               ignore reference/*/ALL.rttm, it concatenates all sessions)
   outputs/systems/<name>/     system RTTMs <track>/<session>.rttm (gitignored)
   outputs/models/overlap/     overlap detector models (gitignored)
-  data/                       dev-set caches (gitignored): cache16k/, wiener16k/, sepformer16k/,
+  data/                       dev-set caches (gitignored): cache16k/, wiener16k/, sepformer16k/, sepwin16k/,
                               pretrained_models/ (SepFormer, downloaded by SpeechBrain)
   results/                    DER result tables (tracked)
 ```
@@ -185,6 +188,12 @@ SepFormer (4b) gives no gain over second-best GMM (4a): the bottleneck is speake
 Pre-filtering before SepFormer (Wiener 0.3 / 0.1, 100 Hz high-pass, both; 6 three-speaker excerpts per track,
 label-based activity score) changes nothing (differences <= 0.02). `sepformer-wsj03mix` (3 outputs) barely
 separates (outputs correlate 0.6–0.8 with each other); `sepformer-whamr16k` (2 outputs) does (0.06–0.27).
+Windowed separation (`diarization/separate_windows.py`): 2 s windows, hop 1 s, samples outside the VAD
+set to 0, sepformer-whamr16k; the weaker output is kept if within `drop_db` of the stronger one (or, for
+comparison, only in windows flagged by the overlap detector). Segments are not linked across windows.
+First 5 min of 20260924-5: separation gain +0.06 (D1) / +0.16 (R1); the energy rule gets the segment
+count right in only 55–64 % of the windows ("always one" baseline 48 %). Hop 0.5 s: same scores;
+1 s windows: no gain on D1. Raw outputs cached in `data/sepwin16k/` (~15 MB per 5 min per track).
 The training set is online-only in OneDrive; the detector is therefore trained on the tune split.
 Pretrained model used: SepFormer `speechbrain/sepformer-whamr16k` (SpeechBrain; cite Subakan et al.,
 "Attention is all you need in speech separation", ICASSP 2021); 3-speaker demo: `speechbrain/sepformer-wsj03mix`
