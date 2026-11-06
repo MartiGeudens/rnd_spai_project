@@ -2,8 +2,8 @@
 Selective speech separation with SepFormer (SpeechBrain), Block 1 of the pipeline.
 
 Only the overlap regions go through SepFormer; single-speaker regions are
-left untouched. Each overlap region yields 2 anonymous voice signals
-(SepFormer-WHAM always outputs exactly 2 sources).
+left untouched. Each overlap region yields anonymous voice signals: 2 for the WHAM(R)
+models, 3 for sepformer-wsj03mix (the number of outputs is fixed by the model).
 
 Install:
     pip install speechbrain torchaudio soundfile
@@ -35,6 +35,7 @@ MODEL_FS = {
     "speechbrain/sepformer-wham": 8000,      # noisy, 2 speakers, 8 kHz
     "speechbrain/sepformer-whamr": 8000,     # noisy + reverberant, 8 kHz
     "speechbrain/sepformer-whamr16k": 16000, # noisy + reverberant, 16 kHz
+    "speechbrain/sepformer-wsj03mix": 8000,  # clean, 3 speakers, 8 kHz
 }
 
 
@@ -54,14 +55,15 @@ class SepformerSeparator:
 
     @torch.no_grad()
     def separate(self, mix: np.ndarray, fs: int, out_fs: int | None = None) -> np.ndarray:
-        """Separate one mono segment. Returns array of shape (2, n_samples) at out_fs (default: fs)."""
+        """Separate one mono segment. Returns (n_sources, n_samples) at out_fs (default: fs);
+        n_sources = 2 (WHAM/WHAMR) or 3 (wsj03mix)."""
         out_fs = out_fs or fs
         x = torch.as_tensor(mix, dtype=torch.float32)
         if fs != self.model_fs:
             x = AF.resample(x, fs, self.model_fs)
 
-        est = self.model.separate_batch(x.unsqueeze(0).to(self.device))  # (1, T, 2)
-        est = est[0].T.cpu()                                               # (2, T)
+        est = self.model.separate_batch(x.unsqueeze(0).to(self.device))  # (1, T, n_sources)
+        est = est[0].T.cpu()                                               # (n_sources, T)
 
         if out_fs != self.model_fs:
             est = AF.resample(est, self.model_fs, out_fs)
