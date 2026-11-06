@@ -69,8 +69,12 @@ Root: `<home>/OneDrive - KU Leuven/Gus Hoebrechts's files - Full Dataset` (see "
   RTTM) → add Wiener / SepFormer / Viterbi one at a time, with DER after each (ablation table).
   Start with short runs (one session or the first 5 minutes).
 
-Plan document: `03_Literature/Claude/ESD-ON_pipeline_plan.md`.
-M04 decision note (results, findings, proposal): `03_Literature/Claude/M04_decision_note.md`.
+Plan document: `03_Literature/Claude/ESD-ON_pipeline_plan.md` (local only, gitignored).
+
+Experiments beyond this pipeline (ECAPA / WeSpeaker embeddings, spectral clustering, pyannote overlap
+detection; ablation rows 5–7) were taken out on 6 Nov 2026: the goal is the agreed implementation, not the
+lowest DER. They are kept in `04_Code/archive/beyond_plan/` (README with results) and on the local
+branch `archive/beyond-plan`.
 
 ## Repository layout
 
@@ -85,21 +89,22 @@ M04 decision note (results, findings, proposal): `03_Literature/Claude/M04_decis
   evaluate.py                 CLI for src/evaluation.py
   run_pipeline.py             run the pipeline on sessions/tracks, score, log
   diarization/                the pipeline: audio.py (16 kHz cache, Wiener cache, oracle VAD),
-                              features.py (MFCC, CMVN, windows), clustering.py (AHC, spectral),
-                              resegment.py (GMM + Viterbi), embeddings.py (ECAPA),
-                              overlap.py (overlap detector),
+                              features.py (MFCC, CMVN, windows), clustering.py (AHC),
+                              resegment.py (GMM + Viterbi), overlap.py (overlap detector),
                               assign.py (2nd speaker: second-best GMM or SepFormer + Hungarian),
                               pipeline.py (Config + diarize())
   scripts/train_overlap.py    trains the overlap detector on the tune split
+  scripts/sepformer3_demo.py  input/output demo of the 3-speaker SepFormer on one excerpt
   scripts/eval_checks.py      sanity checks of the harness
   scripts/dataset_analysis/   dataset analysis scripts (reference.py builds the reference RTTMs)
   outputs/dataset_analysis/   reference/<track>/<session>.rttm, uem/, vad/ (gitignored;
                               ignore reference/*/ALL.rttm, it concatenates all sessions)
   outputs/systems/<name>/     system RTTMs <track>/<session>.rttm (gitignored)
   outputs/models/overlap/     overlap detector models (gitignored)
-  data/                       dev-set caches (gitignored): cache16k/, wiener16k/, sepformer16k/, ecapa16k/, pyannote16k/,
-                              pretrained_models/ (SepFormer, ECAPA, pyannote)
+  data/                       dev-set caches (gitignored): cache16k/, wiener16k/, sepformer16k/,
+                              pretrained_models/ (SepFormer, downloaded by SpeechBrain)
   results/                    DER result tables (tracked)
+  archive/beyond_plan/        experiments taken out of the pipeline (not imported; see README)
 ```
 
 ## Configuration
@@ -139,9 +144,7 @@ Pipeline (writes `outputs/systems/<name>/<track>/<session>.rttm`, scores, logs t
 - `overlap=sepformer` is slow on CPU (~10 min per full recording, ~real time); separated signals are
   cached in `data/sepformer16k/`, so a rerun or an interrupted run reuses them. Use `--jobs 2` (RAM).
 - `overlap=oracle` uses reference overlap regions: **headroom only, never a valid system**.
-- `ov_detector=pyannote` uses the gated model `pyannote/segmentation-3.0`: accept its terms on
-  huggingface.co and log in once with `.venv/Scripts/hf.exe auth login` (Read token; never commit it).
-  Posteriors are cached in `data/pyannote16k/` (~20 s per recording on CPU the first time).
+- 3-speaker SepFormer demo (writes `outputs/sepformer3_demo/`): `../.venv/Scripts/python.exe scripts/sepformer3_demo.py --session 20260924-5 --track D1`
 
 Evaluation (system RTTMs in `<hyp-dir>/<track>/<session>.rttm`, file ID `<session>_<track>`):
 
@@ -169,11 +172,6 @@ Evaluation (system RTTMs in `<hyp-dir>/<track>/<session>.rttm`, file ID `<sessio
 | 3 | + mild Wiener, gain floor 0.3 (`wiener=true`), penalty re-tuned to 100 | 44.3 | 47.3 | 17.4 | 41.8 |
 | 4a | + overlap detector, 2nd speaker = second-best GMM (`overlap=second`) | 45.3 | 46.5 | 21.9 | 43.3 |
 | 4b | + overlap detector, SepFormer (whamr16k) + Hungarian assignment (`overlap=sepformer`) | 45.2 | 47.1 | 22.3 | 43.8 |
-| 5 | Row 3 with ECAPA window embeddings instead of MFCC statistics, no reseg (`embed=ecapa threshold=1.0 reseg=false`) | 37.1 | 36.7 | 17.0 | 20.7 |
-| 5a | Row 5 + overlap detector, second-best GMM (`overlap=second`) | 37.8 | 35.9 | 21.6 | 23.6 |
-| 6 | Row 5 with NME spectral clustering, eigengap speaker count (`cluster=spectral`) | 35.4 | 35.5 | **6.5** | **9.0** |
-| 6a | Row 6 + overlap detector, second-best GMM (`overlap=second`) | 36.3 | 34.9 | 11.0 | 11.9 |
-| 7 | Row 6 + pyannote segmentation-3.0 overlap detection, second-best GMM (`overlap=second ov_detector=pyannote ov_threshold=0.4`) | **31.3** | **31.0** | 6.7 | 9.3 |
 | H | Headroom (not valid): oracle overlap regions, second-best GMM (`overlap=oracle`) | 32.0 | 34.5 | 16.3 | 40.4 |
 
 Notes: MFCC window statistics separate speakers poorly (ARI ~0.2–0.3 with the oracle speaker
@@ -186,24 +184,7 @@ Overlap detector (frame F1, threshold 0.5): ~0.4–0.5 on the overlap-rich tune 
 SepFormer (4b) gives no gain over second-best GMM (4a): the bottleneck is speaker modelling
 (confusion 24–37 %), not separation. It takes ~10–25 min per recording on CPU (cached in
 `04_Code/data/sepformer16k/`).
-ECAPA (row 5) separates speakers far better than MFCC (ARI with the oracle speaker count 0.29–0.99
-vs 0.01–0.44) and closes most of the D1/R1 gap on hold-out. Its embeddings are mean-centred and
-L2-normalised, so cosine distances sit near 1: threshold cliff, 1.0–1.02 best, >= 1.06 collapses.
-GMM reseg on top of ECAPA hurts slightly. The speaker count is still underestimated (8 → 2).
-ECAPA cache: `04_Code/data/ecapa16k/` (small); ~1–2 min per recording on CPU the first time.
-Spectral clustering (row 6, NME-SC: Park et al., IEEE SPL 2019) estimates the speaker count from
-the eigengap, with no threshold to tune. It finds 3–6 speakers on hold-out (ref 4/4/7) but still
-2 for the 8-speaker tune session 20260924-5. Tune is now dominated by miss (overlap, 22.8 %).
-pyannote overlap detection (row 7) has frame F1 0.65–0.72 on the tune sessions at threshold 0.3 (own
-classifier 0.32–0.51) and halves the tune miss (22.8 → 12.8 %), but confusion rises (second-best GMM
-picks the wrong 2nd speaker). Hold-out has little overlap, so it stays at row-6 level there.
-WeSpeaker ResNet34 embeddings (`embed=wespeaker`, `pyannote/wespeaker-voxceleb-resnet34-LM`) and longer
-ECAPA windows (2 s, 3 s) give no gain on tune (32.1–32.5 % D1) and the same speaker counts. Cause of the
-undercount: in the 2-speaker tune sessions two speakers hold 85–86 % of the speech, the others 1–9 % each,
-so they never form a cluster; mean-centring of the embeddings is not the cause (tested).
 The training set is online-only in OneDrive; the detector is therefore trained on the tune split.
 Pretrained model used: SepFormer `speechbrain/sepformer-whamr16k` (SpeechBrain; cite Subakan et al.,
-"Attention is all you need in speech separation", ICASSP 2021). ECAPA-TDNN
-`speechbrain/spkrec-ecapa-voxceleb` (cite Desplanques et al., "ECAPA-TDNN", Interspeech 2020).
-pyannote `pyannote/segmentation-3.0` (cite Plaquet & Bredin, "Powerset multi-class cross entropy loss
-for neural speaker diarization", Interspeech 2023; Bredin, "pyannote.audio 2.1", Interspeech 2023). WeSpeaker (tested only; cite Wang et al., "Wespeaker", ICASSP 2023).
+"Attention is all you need in speech separation", ICASSP 2021); 3-speaker demo: `speechbrain/sepformer-wsj03mix`
+(8 kHz, same citation).

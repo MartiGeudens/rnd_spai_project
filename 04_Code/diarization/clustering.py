@@ -26,41 +26,6 @@ def ahc(x: np.ndarray, threshold: float, method: str = "average", metric: str = 
     return merge_small(x, labels, min_cluster_frac, metric)
 
 
-def spectral(x: np.ndarray, max_speakers: int = 8, p_fracs=None, fixed_k: int | None = None,
-             min_cluster_frac: float = 0.02, seed: int = 0) -> tuple[np.ndarray, int]:
-    """Spectral clustering with the speaker count from the eigengap (NME-SC, Park et al., "Auto-tuning
-    spectral clustering for speaker diarization using normalized maximum eigengap", IEEE SPL 2019).
-    Cosine affinity, each row binarised to its p nearest neighbours; p is chosen per recording by the
-    lowest p / (normalised max eigengap). Returns (labels ordered by cluster size, estimated K)."""
-    from sklearn.cluster import KMeans
-    n = len(x)
-    if n < 4:
-        return np.zeros(n, dtype=int), 1
-    xn = x / (np.linalg.norm(x, axis=1, keepdims=True) + 1e-12)
-    sim = xn @ xn.T
-    order = np.argsort(-sim, axis=1)
-    best = None
-    for frac in p_fracs or np.linspace(0.01, 0.2, 20):
-        p = max(2, int(frac * n))
-        a = np.zeros_like(sim)
-        np.put_along_axis(a, order[:, :p], 1.0, axis=1)
-        a = (a + a.T) / 2
-        lap = np.diag(a.sum(axis=1)) - a
-        w, v = np.linalg.eigh(lap)
-        gaps = np.diff(w[: max_speakers + 1])
-        k = int(np.argmax(gaps)) + 1
-        ratio = p / (gaps.max() / (w[-1] + 1e-10) + 1e-10)
-        if best is None or ratio < best[0]:
-            best = (ratio, k, v)
-    _, k, v = best
-    k = fixed_k or k
-    if k <= 1:
-        return np.zeros(n, dtype=int), 1
-    emb = v[:, :k]
-    labels = KMeans(k, n_init=10, random_state=seed).fit_predict(emb / (np.linalg.norm(emb, axis=1, keepdims=True) + 1e-12))
-    return merge_small(x, labels, min_cluster_frac, "cosine"), k
-
-
 def merge_small(x: np.ndarray, labels: np.ndarray, min_frac: float, metric: str = "cosine") -> np.ndarray:
     """Give the members of clusters smaller than min_frac of all rows the label of the nearest
     large cluster centroid; relabel so that 0 is the largest cluster."""

@@ -2,8 +2,7 @@
 
 Stages (each switched by Config, so every stage can be measured on its own):
   B1  mild VAD-controlled Wiener filter, noise from the VAD pauses     (wiener=true)
-  B2  MFCC + deltas, CMVN -> windows inside the VAD -> window embeddings (MFCC statistics or
-      pretrained ECAPA, embed=ecapa) -> AHC (cosine, threshold)
+  B2  MFCC + deltas, CMVN -> windows inside the VAD -> AHC (cosine, threshold)
   B1  overlap detection on the raw audio (classifier, diarization/overlap.py)  (overlap != none)
   B3  GMM per cluster + Viterbi resegmentation with a switch penalty   (reseg=true)
   B3  second speaker in detected overlap: second-best GMM (overlap=second) or SepFormer +
@@ -23,8 +22,7 @@ from src.analysis_utils import merge
 from . import overlap as ov
 from .assign import add_second_best, add_separated, separate
 from .audio import SAMPLE_RATE, load_audio, load_enhanced, load_vad
-from .clustering import ahc, spectral
-from .embeddings import ecapa_embeddings
+from .clustering import ahc
 from .features import HOP_S, frame_mask, mfcc, window_embeddings, windows
 from .resegment import gmm_resegment, speaker_gmms
 
@@ -40,9 +38,7 @@ class Config:
     deltas: bool = True
     win_s: float = 1.5
     hop_s: float = 0.75
-    embed: str = "mfcc"                # mfcc (window statistics) | ecapa (pretrained ECAPA-TDNN) | wespeaker (ResNet34)
     # B2 clustering
-    cluster: str = "ahc"               # ahc (distance threshold) | spectral (NME-SC, eigengap speaker count)
     threshold: float = 0.9
     linkage: str = "average"
     max_speakers: int = 10
@@ -55,7 +51,6 @@ class Config:
     smooth_frames: int = 0
     # B1/B3 overlap
     overlap: str = "none"              # none | second | sepformer | oracle (headroom only)
-    ov_detector: str = "clf"           # clf (own MFCC classifier) | pyannote (segmentation-3.0)
     ov_threshold: float = 0.5
     ov_min_s: float = 0.2
     sep_context: float = 0.5
@@ -134,26 +129,15 @@ def diarize(session: str, track: str, cfg: Config, max_minutes: float | None = N
         from src.evaluation import load_reference
         ov_mask = ov.reference_overlap(load_reference(track, session), len(feats)) & speech
     else:
-        if cfg.ov_detector == "pyannote":
-            p = ov.pyannote_posterior(session, track, raw, len(feats))
-        else:
-            x = ov.detector_features(raw, vad)[: len(feats)]
-            p = ov.posterior(ov.load_model(session), x, speech[: len(x)])
-            p = np.pad(p, (0, len(feats) - len(p)))
-        ov_mask = ov.detect(p, speech, cfg.ov_threshold, min_s=cfg.ov_min_s)
+        x = ov.detector_features(raw, vad)[: len(feats)]
+        p = ov.posterior(ov.load_model(session), x, speech[: len(x)])
+        ov_mask = ov.detect(np.pad(p, (0, len(feats) - len(p))), speech, cfg.ov_threshold, min_s=cfg.ov_min_s)
 
     # B2 clustering of windows inside the VAD
     wins = windows(vad, cfg.win_s, cfg.hop_s)
-    if cfg.embed in ("ecapa", "wespeaker"):
-        tag = f"w{cfg.wiener_min_gain:g}" if cfg.wiener else "raw"
-        emb = ecapa_embeddings(session, track, audio, wins, tag, model=cfg.embed)
-    else:
-        emb = window_embeddings(feats, wins)
-    if cfg.cluster == "spectral":
-        win_labels, _ = spectral(emb, min(cfg.max_speakers, 8), min_cluster_frac=cfg.min_cluster_frac)
-    else:
-        win_labels = ahc(emb, cfg.threshold, method=cfg.linkage, max_speakers=cfg.max_speakers,
-                         min_cluster_frac=cfg.min_cluster_frac)
+    emb = window_embeddings(feats, wins)
+    win_labels = ahc(emb, cfg.threshold, method=cfg.linkage, max_speakers=cfg.max_speakers,
+                     min_cluster_frac=cfg.min_cluster_frac)
     labels = frame_labels_from_windows(vad, wins, win_labels, len(feats))
 
     # B3 resegmentation; speaker models are trained on frames without (detected) overlap
