@@ -71,10 +71,8 @@ Root: `<home>/OneDrive - KU Leuven/Gus Hoebrechts's files - Full Dataset` (see "
 
 Plan document: `03_Literature/Claude/ESD-ON_pipeline_plan.md` (local only, gitignored).
 
-Experiments beyond this pipeline (ECAPA / WeSpeaker embeddings, spectral clustering, pyannote overlap
-detection; ablation rows 5–7) were taken out on 6 Nov 2026: the goal is the agreed implementation, not the
-lowest DER. They are kept in `04_Code/archive/beyond_plan/` (README with results) and on the local
-branch `archive/beyond-plan`.
+Goal: the agreed implementation, not the lowest DER. Do not add methods outside this pipeline
+(e.g. pretrained speaker embeddings or other clustering) without the team's OK.
 
 ## Repository layout
 
@@ -105,7 +103,6 @@ branch `archive/beyond-plan`.
   data/                       dev-set caches (gitignored): cache16k/, wiener16k/, sepformer16k/,
                               pretrained_models/ (SepFormer, downloaded by SpeechBrain)
   results/                    DER result tables (tracked)
-  archive/beyond_plan/        experiments taken out of the pipeline (not imported; see README)
 ```
 
 ## Configuration
