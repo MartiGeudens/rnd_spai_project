@@ -95,3 +95,9 @@ __pycache__/
 *.7z
 *.tar
 *.gz
+# Challenge dataset (local only, too large / not ours to redistribute)
+00_Data/
+00_data/
+
+# Explanation and planning documents written with Claude (local only)
+03_Literature/Claude/

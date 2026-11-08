@@ -7,30 +7,35 @@ Current workflow:
     3. Extract and validate the annotated speech intervals.
     4. Apply the VAD-controlled adaptive Wiener filter.
     5. Save the enhanced audio with unchanged timing and sample rate.
+
+Usage (from 04_Code/):
+    python main.py --session 20260908-1 --track R1
+    python main.py --data-root "D:/EAR1 dataset" --session 20260923-2 --track D1
+Output: outputs/wiener/<session>_<track>_wiener.wav
 """
 
+import argparse
 from pathlib import Path
-import re
 
 import soundfile as sf
 
+from src.analysis_utils import find_file, read_textgrid, session_dir, speaker_intervals, union
+from src.config import DATASET_ROOT, OUTPUTS_DIR, TRACK_DEVICES, TUNE_SESSIONS
 from wiener_filter import adaptive_wiener_filter
 
 
 # ---------------------------------------------------------------------------
-# Project paths
+# Command-line arguments
 # ---------------------------------------------------------------------------
 
-BASE_DIR = Path(__file__).resolve().parent
-
-DATA_DIR = (
-    BASE_DIR
-    / "data"
-    / "example"
-    / "OneDrive_1_10-23-2026"
-)
-
-OUTPUT_DIR = BASE_DIR / "outputs"
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--data-root", type=Path, default=DATASET_ROOT,
+                        help="Dataset folder (read-only). Default: EAR1_DATASET_ROOT or src/config.py.")
+    parser.add_argument("--session", default=TUNE_SESSIONS[0], help="Session ID, e.g. 20260908-1.")
+    parser.add_argument("--track", default="R1", choices=TRACK_DEVICES, help="D1 (fixed) or R1 (moving).")
+    parser.add_argument("--out-dir", type=Path, default=OUTPUTS_DIR / "wiener")
+    return parser.parse_args()
 
 
 # ---------------------------------------------------------------------------
@@ -41,102 +46,33 @@ def load_textgrid_speech_intervals(
     textgrid_path: Path,
 ) -> list[tuple[float, float]]:
     """
-    Extract speech intervals from a Praat TextGrid file.
+    Oracle VAD from a TextGrid: the union of the speech of all speaker tiers.
 
-    Any interval with a nonempty label is treated as speech, except for labels
-    commonly used to indicate silence or background noise.
+    Speaker identities are dropped here; they are only used for scoring.
 
     Parameters
     ----------
     textgrid_path:
-        Path to the matching Oracle VAD TextGrid file.
+        Path to the TextGrid of the track's own device (D1 or R1).
 
     Returns
     -------
     speech_intervals:
-        List of (start_time, end_time) speech intervals in seconds.
+        Sorted, merged list of (start_time, end_time) speech intervals in seconds.
     """
     if not textgrid_path.exists():
         raise FileNotFoundError(
             f"TextGrid file not found:\n{textgrid_path}"
         )
 
-    textgrid_text = textgrid_path.read_text(
-        encoding="utf-8",
-        errors="replace",
-    )
-
-    # Matches interval blocks in a standard long-format Praat TextGrid.
-    interval_pattern = re.compile(
-        r"intervals\s*\[\d+\]\s*:"
-        r".*?"
-        r"xmin\s*=\s*([0-9eE.+-]+)"
-        r".*?"
-        r"xmax\s*=\s*([0-9eE.+-]+)"
-        r".*?"
-        r'text\s*=\s*"(.*?)"',
-        flags=re.DOTALL,
-    )
-
-    # Labels that should not be interpreted as speech.
-    nonspeech_labels = {
-        "",
-        "sil",
-        "silence",
-        "noise",
-        "nonspeech",
-        "non-speech",
-        "background",
-        "sp",
-        "<sil>",
-        "<noise>",
-        "<nonspeech>",
-    }
-
-    speech_intervals: list[tuple[float, float]] = []
-
-    for match in interval_pattern.finditer(textgrid_text):
-        start_time = float(match.group(1))
-        end_time = float(match.group(2))
-        label = match.group(3).strip().lower()
-
-        if end_time <= start_time:
-            continue
-
-        if label in nonspeech_labels:
-            continue
-
-        speech_intervals.append((start_time, end_time))
+    speech_intervals = union(speaker_intervals(read_textgrid(textgrid_path)))
 
     if not speech_intervals:
         raise ValueError(
-            f"No speech intervals were found in:\n{textgrid_path}\n\n"
-            "The TextGrid may use another structure or different labels. "
-            "Open the TextGrid and inspect its tier names and interval labels."
+            f"No speech intervals were found in:\n{textgrid_path}"
         )
 
-    # Sort intervals in chronological order.
-    speech_intervals.sort(key=lambda interval: interval[0])
-
-    # Merge intervals that overlap or touch.
-    merged_intervals: list[tuple[float, float]] = []
-
-    for start_time, end_time in speech_intervals:
-        if not merged_intervals:
-            merged_intervals.append((start_time, end_time))
-            continue
-
-        previous_start, previous_end = merged_intervals[-1]
-
-        if start_time <= previous_end:
-            merged_intervals[-1] = (
-                previous_start,
-                max(previous_end, end_time),
-            )
-        else:
-            merged_intervals.append((start_time, end_time))
-
-    return merged_intervals
+    return speech_intervals
 
 
 # ---------------------------------------------------------------------------
@@ -145,11 +81,13 @@ def load_textgrid_speech_intervals(
 
 def main() -> None:
     """
-    Load R1 audio and Oracle VAD, apply Wiener filtering, and save the result.
+    Load D1 or R1 audio and Oracle VAD, apply Wiener filtering, and save the result.
     """
-    input_path = DATA_DIR / "R1.wav"
-    vad_path = DATA_DIR / "R1.TextGrid"
-    output_path = OUTPUT_DIR / "R1_wiener.wav"
+    args = parse_args()
+    folder = session_dir(args.data_root, args.session)
+    input_path = find_file(folder, args.track, ".wav") or folder / f"{args.track}.wav"
+    vad_path = find_file(folder, args.track, ".TextGrid") or folder / f"{args.track}.TextGrid"
+    output_path = args.out_dir / f"{args.session}_{args.track}_wiener.wav"
 
     # -----------------------------------------------------------------------
     # Check input files
@@ -283,7 +221,7 @@ def main() -> None:
     # Write output
     # -----------------------------------------------------------------------
 
-    OUTPUT_DIR.mkdir(
+    args.out_dir.mkdir(
         parents=True,
         exist_ok=True,
     )
