@@ -110,7 +110,14 @@ Goal: the agreed implementation, not the lowest DER. Do not add methods outside 
                               pretrained_models/ (SepFormer, downloaded by SpeechBrain)
   results/                    DER result tables (tracked)
 05_ear1-baselines-main/       official EAR-1 baselines (organisers' repo), READ-ONLY, never modify
+06_Paper/                     system report / 2-page paper: main.tex (IEEE conference template, IEEEtran),
+                              references.bib, IEEEtran.cls/.bst next to main.tex, figures/, docs/ (HOWTOs,
+                              extra .bib/.bst); build output is gitignored. ICASSP may require its own
+                              paper kit (spconf.sty) instead: not confirmed by the organisers yet.
 ```
+
+Paper deadlines (EAR-1 site): system-description report Dec 22, 2026; invited 2-page papers Jan 7, 2027
+(camera-ready Jan 28). External models must be declared by email before the eval data release (Dec 8, 2026).
 
 ## Official baselines (`05_ear1-baselines-main/`, read-only)
 
