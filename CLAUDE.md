@@ -98,6 +98,7 @@ Goal: the agreed implementation, not the lowest DER. Do not add methods outside 
   scripts/sepwin_score.py     label-based score of the windowed separation (results/sepwin_scores.csv)
   scripts/sepformer_prefilter_test.py  SepFormer after Wiener / high-pass pre-filters (results/sepformer_prefilter.csv)
   scripts/eval_checks.py      sanity checks of the harness
+  docs/sepformer_guide.md     guide to the windowed SepFormer stage: inputs, outputs, caveats for B2
   scripts/dataset_analysis/   dataset analysis scripts (reference.py builds the reference RTTMs)
   outputs/dataset_analysis/   reference/<track>/<session>.rttm, uem/, vad/ (gitignored;
                               ignore reference/*/ALL.rttm, it concatenates all sessions)
