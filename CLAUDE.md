@@ -15,6 +15,8 @@ overlap scored)**, separately for the **fixed track (D1)** and the **moving trac
   Small result tables go in `04_Code/results/` (tracked).
 - New dependencies go in `04_Code/requirements.txt`.
 - Keep this file up to date when commands or structure change.
+- **`05_ear1-baselines-main/` is read-only: never edit, add, delete, format or run code that
+  writes into it.** It is a verbatim copy of the organisers' repository (see "Official baselines").
 
 ## Data (read-only: never copy, move or write into it)
 
@@ -107,7 +109,34 @@ Goal: the agreed implementation, not the lowest DER. Do not add methods outside 
   data/                       dev-set caches (gitignored): cache16k/, wiener16k/, sepformer16k/, sepwin16k/,
                               pretrained_models/ (SepFormer, downloaded by SpeechBrain)
   results/                    DER result tables (tracked)
+05_ear1-baselines-main/       official EAR-1 baselines (organisers' repo), READ-ONLY, never modify
 ```
+
+## Official baselines (`05_ear1-baselines-main/`, read-only)
+
+Verbatim copy of the organisers' repository https://github.com/earchallenge/ear1-baselines.
+**Never change anything in this folder** (no edits, no new files, no outputs written into it, no
+reformatting). To use something from it, copy or reimplement it in `04_Code/` and say where it
+came from. It targets Linux + CUDA GPU + Conda; it does not run in our CPU venv.
+
+What it is for (reference, not part of our pipeline):
+
+- `diarization/ear1_baseline.py` + `run_baseline.sh`: DiariZen (`BUT-FIT/diarizen-wavlm-large-s80-md-v2`,
+  WavLM-based) on D1 and R1 separately, stages `prepare` (reference RTTM from `A/P*.TextGrid`),
+  `infer`, `score` (pyannote.metrics DER, zero collar, overlap scored, micro-averaged over sessions).
+  Contributor-reported dev DER: **D1 31.2 %, R1 33.7 %** (per session in its README). This is the
+  number to compare our system against, but note it is **not** an ESD-ON result: it does **not**
+  use oracle VAD and scores against a **full-recording UEM** (silence included, so FA counts),
+  with references from the close-talk `A/` TextGrids instead of the device TextGrid. Our harness
+  scores differently, so compare with that caveat. DiariZen is a pretrained-embedding/EEND system
+  outside our agreed pipeline: do not adopt it without the team's OK.
+- `asr/`: Whisper large-v3 ASR with oracle segments (CER) and on DiariZen RTTMs (cpCER), for the
+  ESR task; not relevant for ESD-ON except as context.
+- Top-level `README.md`: challenge inputs (D1 only for the fixed track, R1 only for the moving
+  track; all train/dev audio incl. H1/H2/H3 and headsets may be used as auxiliary **training**
+  material), and the organisers' data corrections (sessions 20260909-6, 20260911-1/-5/-6,
+  speaker-ID fixes in 20260910-4, 20260924-2, 20260924-8, exclude 20260916-5). The ASR README
+  also mentions a timestamp-offset correction (`EAR1_timestamp_offsets.csv`) for R1 clock drift.
 
 ## Configuration
 
