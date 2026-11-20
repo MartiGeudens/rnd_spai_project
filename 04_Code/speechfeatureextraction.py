@@ -1,276 +1,306 @@
+"""Batched MFCC extraction for separated 2-second segment WAV files.
+
+The input is a folder containing segments.csv and the WAV files named in that
+CSV.  Processing is two-pass: the first pass calculates recording-level CMVN
+statistics, and the second pass yields normalised features one bounded batch at
+a time.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
 import numpy as np
 
-# This class turns raw audio samples into compact speech features that are often
-# used for classification, speech recognition, and noise analysis.
-# The pipeline follows a typical MFCC workflow and adds a simple LPC/VAD helper
-# for complementary speech descriptors.
-class SpeechFeatureExtractor:
-    def __init__(self, sample_rate=16000):
-        """Initialize the extractor with the audio sampling rate used throughout processing."""
-        # Audio processing steps assume a consistent sampling rate, which is used
-        # to convert time-based parameters such as frame duration into sample counts.
-        self.sample_rate = sample_rate
 
-    # =========================================================================
-    # 1. Filterbank-based cepstral parameters (MFCC)
-    # =========================================================================
-
-    # Pre-emphasis is a simple high-pass operation: it boosts the part of the
-    # spectrum that usually carries more linguistic information while reducing low
-    # frequency drift and DC offsets that are common in recorded speech.
-    def pre_emphasis(self, signal, a=0.97):
-        """
-        Applies a pre-emphasis filter to enhance high frequencies.
-        Equation: xp(t) = x(t) - a*x(t-1)
-        """
-        # The formula x'[n] = x[n] - a * x[n-1] emphasizes changes in the waveform
-        # and makes the subsequent spectral analysis more sensitive to formants.
-        # 'a' typically takes values between 0.95 and 0.98.
-        return np.append(signal[0], signal[1:] - a * signal[:-1])
-
-    # Audio is processed in short overlapping frames so that the signal statistics
-    # are more stable than when using the whole recording at once.
-    def frame_and_window(self, signal, frame_length_ms=20, frame_shift_ms=10):
-        """
-        Splits the signal into successive frames and applies a Hamming window.
-        """
-        # Convert time-based frame settings into sample counts based on the selected
-        # sampling rate.
-        frame_length = int(round((frame_length_ms / 1000) * self.sample_rate))
-        frame_step = int(round((frame_shift_ms / 1000) * self.sample_rate))
-
-        # The number of frames is estimated from the signal length and the hop size.
-        signal_length = len(signal)
-        num_frames = int(np.ceil(float(np.abs(signal_length - frame_length)) / frame_step))
-
-        # Padding ensures every frame can be extracted without losing trailing samples.
-        pad_signal_length = num_frames * frame_step + frame_length
-        pad_signal = np.append(signal, np.zeros((pad_signal_length - signal_length)))
-
-        # Building frame indices creates a 2D array where each row is one windowed frame.
-        indices = np.tile(np.arange(0, frame_length), (num_frames, 1)) + \
-                  np.tile(np.arange(0, num_frames * frame_step, frame_step), (frame_length, 1)).T
-        frames = pad_signal[indices.astype(np.int32, copy=False)]
-
-        # A Hamming window reduces spectral leakage by tapering the signal at frame edges.
-        # The constant 0.53836 is the standard Hamming-window coefficient used in audio work.
-        a0 = 0.53836
-        n = np.arange(frame_length)
-        hamming_window = a0 - (1 - a0) * np.cos(2 * np.pi * n / frame_length)
-
-        return frames * hamming_window
-
-    # FFT converts each frame from the time domain to the frequency domain, and the
-    # magnitude squared represents short-term power at each frequency bin.
-    def fft_and_modulus(self, frames, N=512):
-        """
-        Computes the Fast Fourier Transform (FFT) and extracts the power spectrum.
-        """
-        # The real FFT keeps only the non-redundant half-spectrum, which is sufficient
-        # for analyzing real-valued audio signals.
-        mag_frames = np.absolute(np.fft.rfft(frames, N))
-
-        # Power spectrum is needed for the Mel filterbank weighting step that follows.
-        pow_frames = (1.0 / N) * (mag_frames ** 2)
-        return pow_frames
-
-    # The Mel filterbank warps the spectrum into a perceptually motivated scale that
-    # better reflects how humans hear frequency differences.
-    def apply_mel_filters(self, pow_frames, N=512, num_filters=40):
-        """
-        Applies a triangular Mel-scale filterbank to smooth the spectrum.
-        """
-        def hz_to_mel(hz):
-            # The Mel-scale approximation models human pitch perception better than linear Hz.
-            return 2595 * np.log10(1 + hz / 700.0)
-
-        def mel_to_hz(mel):
-            return 700 * (10**(mel / 2595.0) - 1)
-
-        # The filters cover the range from 0 Hz up to the Nyquist frequency.
-        low_mel = 0
-        high_mel = hz_to_mel(self.sample_rate / 2)
-        mel_points = np.linspace(low_mel, high_mel, num_filters + 2)
-        hz_points = mel_to_hz(mel_points)
-
-        # Convert frequency points from Hz into FFT bins so that each triangular filter
-        # aligns with the correct spectral region.
-        bin_points = np.floor((N + 1) * hz_points / self.sample_rate).astype(int)
-
-        fbank = np.zeros((num_filters, int(np.floor(N / 2 + 1))))
-
-        # Each Mel band is a triangular filter; its peak is centered on one FFT bin
-        # and it tapers linearly to zero at the neighboring band boundaries.
-        for m in range(1, num_filters + 1):
-            f_m_minus = bin_points[m - 1]
-            f_m = bin_points[m]
-            f_m_plus = bin_points[m + 1]
-
-            for k in range(f_m_minus, f_m):
-                fbank[m - 1, k] = (k - f_m_minus) / (f_m - f_m_minus)
-            for k in range(f_m, f_m_plus):
-                fbank[m - 1, k] = (f_m_plus - k) / (f_m_plus - f_m)
-
-        # The Mel spectrum is the weighted sum of power in each frequency band.
-        mel_spectrum = np.dot(pow_frames, fbank.T)
-        # A tiny epsilon avoids log(0) during the later cepstral transform.
-        mel_spectrum = np.where(mel_spectrum == 0, np.finfo(float).eps, mel_spectrum)
-        return mel_spectrum
-
-    # DCT decorrelates the log Mel spectrum and yields MFCC coefficients that capture
-    # the smooth spectral envelope while discarding some redundant information.
-    def discrete_cosine_transform(self, mel_spectrum, num_ceps=12):
-        """
-        Takes the log10 of the spectrum and applies a Discrete Cosine Transform (DCT).
-        """
-        log_spectrum = np.log10(mel_spectrum)
-        num_frames, M = log_spectrum.shape
-        mfcc = np.zeros((num_frames, num_ceps))
-
-        # The DCT coefficient n is computed from the logarithmic Mel spectrum.
-        # The +0.5 term compensates for the zero-based indexing used in NumPy.
-        for n in range(num_ceps):
-            for m in range(M):
-                mfcc[:, n] += log_spectrum[:, m] * np.cos((np.pi / M) * n * (m + 0.5))
-
-        return mfcc
-
-    # CMVN reduces channel and recording variability by normalizing each cepstral
-    # coefficient across time, which helps downstream models learn speech patterns
-    # rather than unrelated recording artifacts.
-    def cmvn(self, mfcc):
-        """
-        Cepstral Mean Variance Normalization (CMVN) & CMS.
-        Minimizes distortion by noise contamination.
-        """
-        # CMS removes the slowly varying mean from each coefficient, which helps
-        # suppress stationary convolutional noise.
-        mean = np.mean(mfcc, axis=0)
-        mfcc -= mean
-
-        # CMVN then normalizes the coefficient variance to approximately 1.
-        std = np.std(mfcc, axis=0)
-        mfcc /= (std + 1e-8)
-        return mfcc
-
-    # This is the full MFCC extraction pipeline used to convert a waveform into a
-    # sequence of normalized cepstral features suitable for further speech analysis.
-    def extract_mfcc(self, signal, num_ceps=12):
-        """
-        Executes the full MFCC pipeline from raw signal to normalized features.
-        """
-        signal_pre = self.pre_emphasis(signal)
-        frames = self.frame_and_window(signal_pre)
-        pow_frames = self.fft_and_modulus(frames)
-        mel_spectrum = self.apply_mel_filters(pow_frames)
-        mfcc = self.discrete_cosine_transform(mel_spectrum, num_ceps=num_ceps)
-        mfcc_normalized = self.cmvn(mfcc)
-        return mfcc_normalized
+SAMPLE_RATE = 16000
+FRAME_LENGTH_MS = 20
+FRAME_SHIFT_MS = 10
+DEFAULT_BATCH_SIZE = 16
 
 
-    # LPC models a frame as the output of a linear predictor: each sample is
-    # estimated from a weighted combination of previous samples. This is useful for
-    # capturing the vocal tract shape and its resonant structure.
-    def compute_lpc(self, frame, p=10):
-        """
-        Computes the LPC coefficients and gain variance for a single frame
-        using the Levinson-Durbin recursion.
+@dataclass
+class SegmentFeatures:
+    file: str
+    start: float
+    end: float
+    window: int
+    out: int
+    level_db: float
+    rel_db: float
+    features: np.ndarray
+    frame_times: np.ndarray
 
-        Args:
-            frame: A single windowed audio frame (1D numpy array).
-            p: The order of the LPC filter (number of coefficients).
 
-        Returns:
-            a: Array of LPC coefficients [1, a_1, a_2, ..., a_p]
-            error: The gain variance (prediction error)
-        """
-        # The autocorrelation sequence R[k] measures how closely the frame resembles
-        # a shifted version of itself and provides the basis of the Levinson-Durbin recursion.
-        R = np.zeros(p + 1)
-        for k in range(p + 1):
-            R[k] = np.sum(frame[k:] * frame[:len(frame) - k])
+def pre_emphasis(signal: np.ndarray, coefficient: float = 0.97) -> np.ndarray:
+    signal = np.asarray(signal, dtype=np.float32)
+    if signal.size == 0:
+        return signal
+    return np.append(signal[0], signal[1:] - coefficient * signal[:-1])
 
-        # Levinson-Durbin iteratively solves the LPC system while keeping the same
-        # predictor order and tracking reflection coefficients.
-        a = np.zeros(p + 1)
-        k_ref = np.zeros(p + 1)  # Reflection coefficients used to update the filter.
 
-        a[0] = 1.0
-        error = R[0]
+def frame_and_window(signal: np.ndarray) -> np.ndarray:
+    """Split a signal into 20 ms frames with a 10 ms shift."""
+    frame_length = int(round(FRAME_LENGTH_MS / 1000 * SAMPLE_RATE))
+    frame_step = int(round(FRAME_SHIFT_MS / 1000 * SAMPLE_RATE))
+    signal_length = len(signal)
 
-        # A completely silent frame would divide by zero in the recursion, so we
-        # return a neutral predictor and zero variance.
-        if error == 0.0:
-            return a, 0.0
+    if signal_length == 0:
+        return np.zeros((0, frame_length), dtype=np.float32)
 
-        for i in range(1, p + 1):
-            # The reflection coefficient is computed from the autocorrelation values.
-            acc = np.sum(a[1:i] * R[i-1:0:-1])
-            k_ref[i] = (R[i] - acc) / error
+    num_frames = 1 + max(0, int(np.ceil((signal_length - frame_length) / frame_step)))
+    padded_length = (num_frames - 1) * frame_step + frame_length
+    padded = np.pad(np.asarray(signal, dtype=np.float32),
+                    (0, max(0, padded_length - signal_length)))
 
-            # Update the predictor coefficients using the new reflection term.
-            a[i] = k_ref[i]
-            a_prev = a.copy()
-            for j in range(1, i):
-                a[j] = a_prev[j] - k_ref[i] * a_prev[i - j]
+    starts = np.arange(num_frames) * frame_step
+    indices = starts[:, None] + np.arange(frame_length)[None, :]
+    frames = padded[indices]
 
-            # The prediction error decreases as the filter better matches the signal.
-            error = error * (1 - k_ref[i]**2)
+    n = np.arange(frame_length)
+    hamming = 0.53836 - (1 - 0.53836) * np.cos(2 * np.pi * n / frame_length)
+    return (frames * hamming).astype(np.float32)
 
-        return a, error
 
-    # =========================================================================
-    # 2. LPC-based cepstral parameters
-    # =========================================================================
+def raw_mfcc(signal: np.ndarray, num_ceps: int = 12,
+             num_filters: int = 40, fft_size: int = 512) -> np.ndarray:
+    """Return MFCC frames without CMVN."""
+    signal = np.asarray(signal, dtype=np.float32)
+    frames = frame_and_window(pre_emphasis(signal))
+    if len(frames) == 0:
+        return np.zeros((0, num_ceps), dtype=np.float32)
 
-    # This conversion turns LPC coefficients into cepstral coefficients, creating a
-    # compact representation analogous to MFCCs but based on the speech model itself.
-    def lpc_to_cepstrum(self, lpc_coeffs, gain_variance, num_ceps=12):
-        """
-        Converts Linear Predictive Coding (LPC) coefficients to Cepstral coefficients.
-        Assuming 'lpc_coeffs' is a 1D array where index 'm' is a_m.
-        """
-        # The predictor order is one less than the number of stored coefficients because
-        # the first element is the leading 1.0 term used in the LPC polynomial.
-        p = len(lpc_coeffs) - 1
-        c = np.zeros(max(num_ceps, p + 1))
+    magnitudes = np.absolute(np.fft.rfft(frames, fft_size))
+    power = (1.0 / fft_size) * (magnitudes ** 2)
 
-        # c0 is proportional to the log variance of the residual energy.
-        c[0] = np.log(gain_variance)
+    def hz_to_mel(hz: float) -> float:
+        return 2595 * np.log10(1 + hz / 700)
 
-        # Recurrence relation: each higher-order cepstral coefficient depends on all
-        # lower-order terms and the corresponding LPC predictor coefficients.
-        for m in range(1, num_ceps):
-            sum_term = 0
-            for k in range(1, m):
-                # The standard recursion includes the contribution of earlier cepstral
-                # coefficients and the predictor coefficient associated with the remaining lag.
-                if m - k <= p:
-                    sum_term += (k / m) * c[k] * lpc_coeffs[m - k]
+    def mel_to_hz(mel: np.ndarray) -> np.ndarray:
+        return 700 * (10 ** (mel / 2595) - 1)
 
-            a_m = lpc_coeffs[m] if m <= p else 0
-            c[m] = a_m + sum_term
+    low_mel = hz_to_mel(0)
+    high_mel = hz_to_mel(SAMPLE_RATE / 2)
+    mel_points = np.linspace(low_mel, high_mel, num_filters + 2)
+    hz_points = mel_to_hz(mel_points)
+    bins = np.floor((fft_size + 1) * hz_points / SAMPLE_RATE).astype(int)
 
-        return c[:num_ceps]
+    filterbank = np.zeros((num_filters, fft_size // 2 + 1), dtype=np.float32)
+    for m in range(1, num_filters + 1):
+        left, centre, right = bins[m - 1], bins[m], bins[m + 1]
+        for k in range(left, centre):
+            filterbank[m - 1, k] = (k - left) / max(centre - left, 1)
+        for k in range(centre, right):
+            filterbank[m - 1, k] = (right - k) / max(right - centre, 1)
 
-    # =========================================================================
-    # 3. Voice Activity Detection (VAD)
-    # =========================================================================
+    mel_spectrum = np.dot(power, filterbank.T)
+    mel_spectrum = np.where(mel_spectrum == 0, np.finfo(np.float32).eps, mel_spectrum)
+    log_spectrum = np.log10(mel_spectrum)
 
-    # VAD decides which frames contain active speech by comparing their energy to a
-    # threshold. Frames below the threshold are likely silence or noise.
-    def voice_activity_detection(self, frames, energy_threshold=0.01):
-        """
-        A simple energy-based VAD approach as mentioned in the article.
-        Discards frames that do not contain speech by measuring frame energy.
-        """
-        # Energy is computed by averaging the squared samples in each frame.
-        energies = np.sum(frames ** 2, axis=1) / frames.shape[1]
+    num_frames, num_bands = log_spectrum.shape
+    mfcc = np.zeros((num_frames, num_ceps), dtype=np.float32)
+    for n in range(num_ceps):
+        cosine = np.cos((np.pi / num_bands) * n * (np.arange(num_bands) + 0.5))
+        mfcc[:, n] = log_spectrum @ cosine
+    return mfcc
 
-        # A frame is marked as speech when its energy exceeds the configured threshold.
-        speech_frames_mask = energies > energy_threshold
 
-        # Only the active frames are kept, which reduces the amount of non-speech data.
-        active_frames = frames[speech_frames_mask]
+def mfcc_frame_times(n_frames: int, start_s: float = 0.0) -> np.ndarray:
+    """Absolute centre time of every MFCC frame on the recording timeline."""
+    frame_length = int(round(FRAME_LENGTH_MS / 1000 * SAMPLE_RATE))
+    frame_step = int(round(FRAME_SHIFT_MS / 1000 * SAMPLE_RATE))
+    return start_s + (np.arange(n_frames) * frame_step + frame_length / 2) / SAMPLE_RATE
 
-        return active_frames, speech_frames_mask
+
+def vad_frame_mask(n_frames: int, start_s: float, vad_intervals) -> np.ndarray:
+    """Keep frames whose centres fall inside an oracle-VAD interval."""
+    if vad_intervals is None:
+        return np.ones(n_frames, dtype=bool)
+
+    frame_times = mfcc_frame_times(n_frames, start_s=start_s)
+    mask = np.zeros(n_frames, dtype=bool)
+    for vad_start, vad_end in vad_intervals:
+        mask |= (frame_times >= vad_start) & (frame_times < vad_end)
+    return mask
+
+
+def load_segment_csv(segment_dir) -> tuple[Path, "pandas.DataFrame"]:
+    """Load segments.csv and validate every referenced WAV file."""
+    import pandas as pd
+
+    segment_dir = Path(segment_dir)
+    csv_path = segment_dir / "segments.csv"
+    if not csv_path.is_file():
+        raise FileNotFoundError(csv_path)
+
+    frame = pd.read_csv(csv_path)
+    required = {"file", "start", "end", "window", "out"}
+    missing = required.difference(frame.columns)
+    if missing:
+        raise ValueError(f"{csv_path} is missing columns: {sorted(missing)}")
+
+    for _, row in frame.iterrows():
+        wav_path = segment_dir / str(row["file"])
+        if not wav_path.is_file():
+            raise FileNotFoundError(wav_path)
+    return segment_dir, frame
+
+
+def iter_segment_feature_batches(segment_dir, vad_intervals=None,
+                                 num_ceps: int = 12, batch_size: int = DEFAULT_BATCH_SIZE,
+                                 normalize=None) :
+    """Yield bounded batches of raw or recording-normalised segment features."""
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
+
+    import soundfile as sf
+
+    segment_dir, frame = load_segment_csv(segment_dir)
+    rows = list(frame.itertuples(index=False))
+    for first in range(0, len(rows), batch_size):
+        batch = []
+        for row in rows[first:first + batch_size]:
+            signal, sample_rate = sf.read(
+                segment_dir / row.file, dtype="float32", always_2d=False)
+            if sample_rate != SAMPLE_RATE:
+                raise ValueError(
+                    f"{row.file}: sample rate {sample_rate} Hz, "
+                    f"expected {SAMPLE_RATE} Hz")
+            if signal.ndim != 1:
+                raise ValueError(f"{row.file}: expected mono audio")
+
+            raw = raw_mfcc(signal, num_ceps=num_ceps)
+            start = float(row.start)
+            mask = vad_frame_mask(len(raw), start, vad_intervals)
+            values = raw[mask]
+            frame_times = mfcc_frame_times(len(raw), start_s=start)[mask]
+
+            if normalize is not None:
+                mean, std = normalize
+                values = ((values - mean) / std).astype(np.float32)
+
+            batch.append(SegmentFeatures(
+                file=str(row.file),
+                start=start,
+                end=float(row.end),
+                window=int(row.window),
+                out=int(row.out),
+                level_db=float(getattr(row, "level_db", 0.0)),
+                rel_db=float(getattr(row, "rel_db", 0.0)),
+                features=values,
+                frame_times=frame_times,
+            ))
+        yield batch
+
+
+def compute_recording_cmvn(segment_dir, vad_intervals=None,
+                           num_ceps: int = 12,
+                           batch_size: int = DEFAULT_BATCH_SIZE):
+    """Calculate mean and standard deviation over all oracle-VAD speech frames."""
+    sum_values = np.zeros(num_ceps, dtype=np.float64)
+    sum_squares = np.zeros(num_ceps, dtype=np.float64)
+    frame_count = 0
+
+    for batch in iter_segment_feature_batches(
+            segment_dir, vad_intervals, num_ceps, batch_size, normalize=None):
+        for segment in batch:
+            values = np.asarray(segment.features, dtype=np.float64)
+            if values.size:
+                sum_values += values.sum(axis=0)
+                sum_squares += np.square(values).sum(axis=0)
+                frame_count += len(values)
+
+    if frame_count == 0:
+        raise ValueError("No MFCC frames fall inside the supplied oracle VAD")
+
+    mean = sum_values / frame_count
+    variance = np.maximum(
+        sum_squares / frame_count - mean * mean,
+        0.0,
+    )
+    std = np.sqrt(variance) + 1e-8
+    return mean.astype(np.float32), std.astype(np.float32)
+
+
+def process_segment_csv(segment_dir, vad_intervals=None,
+                        num_ceps: int = 12,
+                        batch_size: int = DEFAULT_BATCH_SIZE,
+                        cmvn: bool = True):
+    """Yield recording-normalised feature batches for a segment folder."""
+    normalize = None
+    if cmvn:
+        normalize = compute_recording_cmvn(
+            segment_dir, vad_intervals, num_ceps, batch_size)
+
+    yield from iter_segment_feature_batches(
+        segment_dir, vad_intervals, num_ceps, batch_size, normalize)
+
+
+def save_segment_features(segment_dir, out_dir, vad_intervals=None,
+                          num_ceps: int = 12,
+                          batch_size: int = DEFAULT_BATCH_SIZE,
+                          cmvn: bool = True) -> Path:
+    """Save one `.npy` feature array per segment and a metadata CSV."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    import pandas as pd
+
+    metadata = []
+    segment_index = 0
+    for batch in process_segment_csv(
+            segment_dir, vad_intervals, num_ceps, batch_size, cmvn):
+        for segment in batch:
+            feature_name = f"feature_{segment_index:06d}.npy"
+            np.save(out_dir / feature_name, segment.features)
+            metadata.append({
+                "file": segment.file,
+                "feature_file": feature_name,
+                "start": segment.start,
+                "end": segment.end,
+                "window": segment.window,
+                "out": segment.out,
+                "level_db": segment.level_db,
+                "rel_db": segment.rel_db,
+                "frame_count": len(segment.features),
+            })
+            segment_index += 1
+
+    csv_path = out_dir / "segment_features.csv"
+    pd.DataFrame(metadata).to_csv(csv_path, index=False)
+    return csv_path
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Extract batched MFCC features from separated segment WAVs")
+    parser.add_argument("segment_dir", type=Path)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
+    parser.add_argument("--num-ceps", type=int, default=12)
+    parser.add_argument("--vad-json", type=Path,
+                        help="JSON list [[start_s, end_s], ...]")
+    parser.add_argument("--raw", action="store_true")
+    args = parser.parse_args()
+
+    vad_intervals = None
+    if args.vad_json:
+        vad_intervals = [tuple(interval)
+                         for interval in json.loads(args.vad_json.read_text())]
+
+    csv_path = save_segment_features(
+        args.segment_dir,
+        args.out,
+        vad_intervals,
+        args.num_ceps,
+        args.batch_size,
+        cmvn=not args.raw,
+    )
+    print(csv_path)
+
+
+if __name__ == "__main__":
+    main()
