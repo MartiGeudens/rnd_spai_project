@@ -5,26 +5,44 @@ Pipeline:
     1. Load one complete D1 or R1 recording.
     2. Load and validate Oracle VAD intervals.
     3. Apply adaptive Wiener filtering to the complete recording.
-    4. Run SepFormer on every Oracle speech interval.
-    5. Save the separated 16 kHz segments and segments.csv.
-    6. Extract batched MFCC features with recording-level CMVN.
-    7. Run B2 speaker scoring and clustering.
-    8. Convert the B2 result into speaker candidates.
+    4. Select all or a limited subset of Oracle speech intervals.
+    5. Run SepFormer on the selected speech intervals.
+    6. Save separated 16 kHz segments and segments.csv.
+    7. Extract batched MFCC features with recording-level CMVN.
+    8. Run B2 speaker scoring and clustering.
     9. Apply Hungarian overlap assignment.
    10. Apply Viterbi temporal tracking.
    11. Build and save the final diarization timeline.
 
 Execution model:
     This is an offline batch pipeline. Each stage finishes before the next
-    stage begins. The system does not make real-time or streaming decisions.
+    stage begins.
 
-Important:
-    - SepFormer currently processes all Oracle VAD regions, including
-      single-speaker regions.
-    - SepFormer returns fixed-count outputs. B2 must reject inactive,
-      duplicate, or unreliable separated outputs.
-    - The current timeline text file is intended for development.
-      An official-format writer, such as RTTM, can be added later.
+Smoke testing:
+    --max-regions limits only the number of regions sent to SepFormer.
+    --max-region-duration clips only the selected SepFormer regions.
+    The Wiener filter still receives the complete Oracle VAD so that speech
+    outside the smoke-test regions is not mistaken for noise.
+
+Examples:
+    Full B1:
+        python main.py --data-root "data/example" \
+            --session "OneDrive_1_10-23-2026" \
+            --track D1 --stop-after b1
+
+    Short B1 smoke test:
+        python main.py --data-root "data/example" \
+            --session "OneDrive_1_10-23-2026" \
+            --track D1 --max-regions 3 \
+            --max-region-duration 3 \
+            --stop-after b1
+
+    Repeated quick test without Wiener filtering:
+        python main.py --data-root "data/example" \
+            --session "OneDrive_1_10-23-2026" \
+            --track D1 --max-regions 2 \
+            --max-region-duration 2 \
+            --skip-wiener --stop-after b1
 """
 
 from __future__ import annotations
@@ -54,12 +72,7 @@ from src.config import (
 
 from wiener_filter import adaptive_wiener_filter
 from sepformer_separation import SepformerSeparator
-
-from speechfeatureextraction import (
-    process_segment_csv,
-    save_segment_features,
-)
-
+from speechfeatureextraction import save_segment_features
 from overlap_assignment import assign_overlap_speakers
 from speaker_tracking import track_speakers_over_time
 from timeline_builder import (
@@ -152,7 +165,7 @@ def parse_args() -> argparse.Namespace:
         "--separator-context",
         type=float,
         default=SEPARATOR_CONTEXT_SECONDS,
-        help="Context around each speech interval in seconds.",
+        help="Context around each separated region in seconds.",
     )
 
     parser.add_argument(
@@ -176,13 +189,103 @@ def parse_args() -> argparse.Namespace:
     )
 
     parser.add_argument(
+        "--skip-wiener",
+        action="store_true",
+        help=(
+            "Skip Wiener filtering during a quick smoke test. "
+            "The original audio is passed to SepFormer."
+        ),
+    )
+
+    parser.add_argument(
+        "--max-regions",
+        type=int,
+        default=None,
+        help=(
+            "Send only the first N Oracle speech regions to SepFormer. "
+            "The complete Oracle VAD is still used by the Wiener filter."
+        ),
+    )
+
+    parser.add_argument(
+        "--max-region-duration",
+        type=float,
+        default=None,
+        help=(
+            "Clip each selected SepFormer region to at most this many seconds. "
+            "Only intended for smoke testing."
+        ),
+    )
+
+    parser.add_argument(
         "--stop-after",
         choices=["b1", "features", "b2", "b3"],
         default="b3",
-        help="Stop after the selected stage for development.",
+        help="Stop after the selected stage.",
     )
 
     return parser.parse_args()
+
+
+# =============================================================================
+# General helpers
+# =============================================================================
+
+def print_stage(title: str) -> None:
+    """Print a consistent pipeline-stage heading."""
+
+    print()
+    print("=" * 72)
+    print(title)
+    print("=" * 72)
+
+
+def select_processing_regions(
+    intervals: list[tuple[float, float]],
+    max_regions: int | None,
+    max_region_duration: float | None,
+) -> list[tuple[float, float]]:
+    """
+    Select a limited subset of regions for SepFormer smoke testing.
+
+    Recording-clock timestamps are preserved.
+
+    This function does not alter the full Oracle VAD list used by the
+    Wiener filter.
+    """
+    if max_regions is not None and max_regions <= 0:
+        raise ValueError("--max-regions must be greater than zero.")
+
+    if (
+        max_region_duration is not None
+        and max_region_duration <= 0
+    ):
+        raise ValueError(
+            "--max-region-duration must be greater than zero."
+        )
+
+    selected = list(intervals)
+
+    if max_regions is not None:
+        selected = selected[:max_regions]
+
+    if max_region_duration is not None:
+        selected = [
+            (
+                start_time,
+                min(
+                    end_time,
+                    start_time + max_region_duration,
+                ),
+            )
+            for start_time, end_time in selected
+        ]
+
+    return [
+        (start_time, end_time)
+        for start_time, end_time in selected
+        if end_time > start_time
+    ]
 
 
 # =============================================================================
@@ -211,11 +314,15 @@ def load_oracle_vad(
 
     validated: list[tuple[float, float]] = []
 
-    for start, end in intervals:
-        clipped_start = max(0.0, float(start))
+    for start_time, end_time in intervals:
+        clipped_start = max(
+            0.0,
+            float(start_time),
+        )
+
         clipped_end = min(
             recording_duration,
-            float(end),
+            float(end_time),
         )
 
         if clipped_end > clipped_start:
@@ -242,7 +349,13 @@ def load_session_input(
     data_root: Path,
     session: str,
     track: str,
-) -> tuple[np.ndarray, int, list[tuple[float, float]], Path, Path]:
+) -> tuple[
+    np.ndarray,
+    int,
+    list[tuple[float, float]],
+    Path,
+    Path,
+]:
     """Load one recording and its corresponding Oracle VAD."""
 
     folder = session_dir(
@@ -300,108 +413,56 @@ def load_session_input(
     )
 
 
+def print_pipeline_summary(
+    session: str,
+    track: str,
+    audio_path: Path,
+    vad_path: Path,
+    sample_rate: int,
+    audio: np.ndarray,
+    speech_intervals: list[tuple[float, float]],
+    processing_intervals: list[tuple[float, float]],
+) -> None:
+    """Print an input and smoke-test summary."""
+
+    recording_duration = len(audio) / sample_rate
+
+    speech_duration = sum(
+        end_time - start_time
+        for start_time, end_time in speech_intervals
+    )
+
+    selected_duration = sum(
+        end_time - start_time
+        for start_time, end_time in processing_intervals
+    )
+
+    print_stage("PIPELINE INPUT")
+
+    print(f"Session:                {session}")
+    print(f"Track:                  {track}")
+    print(f"Audio:                  {audio_path}")
+    print(f"Oracle VAD:             {vad_path}")
+    print(f"Sample rate:            {sample_rate} Hz")
+    print(f"Recording duration:     {recording_duration:.2f} s")
+    print(f"Oracle speech regions:  {len(speech_intervals)}")
+    print(f"Oracle speech duration: {speech_duration:.2f} s")
+    print(
+        f"Speech coverage:        "
+        f"{100.0 * speech_duration / recording_duration:.2f}%"
+    )
+    print(f"SepFormer regions:      {len(processing_intervals)}")
+    print(f"SepFormer duration:     {selected_duration:.2f} s")
+
+
 # =============================================================================
 # B1: Wiener filtering and SepFormer
 # =============================================================================
 
-def run_b1(
-    audio: np.ndarray,
-    sample_rate: int,
-    speech_intervals: list[tuple[float, float]],
-    separator_model: str,
-    separator_device: str | None,
-    separator_context: float,
-) -> dict[str, Any]:
-    """
-    Execute Block 1 as an offline batch.
-
-    Input:
-        - Complete mono recording
-        - Original recording sample rate
-        - Complete Oracle VAD interval list
-
-    Output:
-        - Complete Wiener-filtered recording
-        - Wiener debugging information
-        - Complete list of separated 16 kHz regions
-        - Original Oracle VAD interval list
-    """
-    print_stage("B1.1 ADAPTIVE WIENER FILTER")
-
-    enhanced_audio, wiener_debug = adaptive_wiener_filter(
-        audio=audio,
-        sample_rate=sample_rate,
-        speech_intervals=speech_intervals,
-    )
-
-    if enhanced_audio.shape != audio.shape:
-        raise RuntimeError(
-            "Wiener output shape does not match the input."
-        )
-
-    if not np.all(np.isfinite(enhanced_audio)):
-        raise RuntimeError(
-            "Wiener output contains invalid samples."
-        )
-
-    print(
-        f"Speech frames: {int(wiener_debug.speech_mask.sum())}"
-    )
-    print(
-        f"Noise frames:  {int((~wiener_debug.speech_mask).sum())}"
-    )
-
-    print_stage("B1.2 SEPFORMER SEPARATION")
-
-    print(f"Model:   {separator_model}")
-
-    separator = SepformerSeparator(
-        source=separator_model,
-        savedir=str(
-            OUTPUTS_DIR / "pretrained_models"
-        ),
-        device=separator_device,
-    )
-
-    print(f"Device:  {separator.device}")
-    print(f"Regions: {len(speech_intervals)}")
-
-    # The full recording remains at its original rate.
-    # SepFormer resamples each selected interval internally and returns
-    # separated sources at 16 kHz.
-    separation_results = separator.separate_regions(
-        audio=enhanced_audio,
-        fs=sample_rate,
-        regions=speech_intervals,
-        context=separator_context,
-        out_fs=SEPARATOR_OUTPUT_RATE,
-    )
-
-    validate_separation_results(
-        separation_results
-    )
-
-    number_of_streams = sum(
-        np.asarray(region["sources"]).shape[0]
-        for region in separation_results
-    )
-
-    print(f"Separated regions: {len(separation_results)}")
-    print(f"Separated streams: {number_of_streams}")
-
-    return {
-        "enhanced_audio": enhanced_audio,
-        "wiener_debug": wiener_debug,
-        "speech_intervals": speech_intervals,
-        "separation_results": separation_results,
-        "separator_sample_rate": SEPARATOR_OUTPUT_RATE,
-    }
-
-
 def validate_separation_results(
     separation_results: list[dict],
 ) -> None:
-    """Validate the B1-to-B2 separation-result interface."""
+    """Validate the B1-to-B2 interface."""
 
     for region_index, region in enumerate(
         separation_results
@@ -447,6 +508,105 @@ def validate_separation_results(
             )
 
 
+def run_b1(
+    audio: np.ndarray,
+    sample_rate: int,
+    full_speech_intervals: list[tuple[float, float]],
+    separation_intervals: list[tuple[float, float]],
+    separator_model: str,
+    separator_device: str | None,
+    separator_context: float,
+    skip_wiener: bool = False,
+) -> dict[str, Any]:
+    """
+    Execute Block 1 as an offline batch.
+
+    The full Oracle VAD is always used by the Wiener filter. A smaller subset
+    may be supplied to SepFormer for smoke testing.
+    """
+    print_stage("B1.1 ADAPTIVE WIENER FILTER")
+
+    if skip_wiener:
+        print("Wiener filtering skipped for this smoke test.")
+
+        enhanced_audio = np.asarray(
+            audio,
+            dtype=np.float32,
+        ).copy()
+
+        wiener_debug = None
+    else:
+        enhanced_audio, wiener_debug = adaptive_wiener_filter(
+            audio=audio,
+            sample_rate=sample_rate,
+            speech_intervals=full_speech_intervals,
+        )
+
+        if enhanced_audio.shape != audio.shape:
+            raise RuntimeError(
+                "Wiener output shape does not match the input."
+            )
+
+        if not np.all(np.isfinite(enhanced_audio)):
+            raise RuntimeError(
+                "Wiener output contains invalid samples."
+            )
+
+        print(
+            f"Speech frames: "
+            f"{int(wiener_debug.speech_mask.sum())}"
+        )
+        print(
+            f"Noise frames:  "
+            f"{int((~wiener_debug.speech_mask).sum())}"
+        )
+
+    print_stage("B1.2 SEPFORMER SEPARATION")
+
+    print(f"Model:   {separator_model}")
+    print(f"Regions: {len(separation_intervals)}")
+
+    separator = SepformerSeparator(
+        source=separator_model,
+        savedir=str(
+            OUTPUTS_DIR / "pretrained_models"
+        ),
+        device=separator_device,
+    )
+
+    print(f"Device:  {separator.device}")
+    print(f"Model sample rate: {separator.model_fs} Hz")
+
+    separation_results = separator.separate_regions(
+        audio=enhanced_audio,
+        fs=sample_rate,
+        regions=separation_intervals,
+        context=separator_context,
+        out_fs=SEPARATOR_OUTPUT_RATE,
+    )
+
+    validate_separation_results(
+        separation_results
+    )
+
+    number_of_streams = sum(
+        np.asarray(region["sources"]).shape[0]
+        for region in separation_results
+    )
+
+    print(f"Separated regions: {len(separation_results)}")
+    print(f"Separated streams: {number_of_streams}")
+
+    return {
+        "enhanced_audio": enhanced_audio,
+        "wiener_debug": wiener_debug,
+        "speech_intervals": full_speech_intervals,
+        "separation_intervals": separation_intervals,
+        "separation_results": separation_results,
+        "separator_sample_rate": SEPARATOR_OUTPUT_RATE,
+    }
+
+
 # =============================================================================
 # B1-to-B2 disk interchange
 # =============================================================================
@@ -456,8 +616,7 @@ def save_sepformer_segments(
     segment_directory: Path,
 ) -> Path:
     """
-    Save B1 separation results in the folder format required by the batched
-    speechfeatureextraction.py implementation.
+    Save B1 outputs in the format expected by speechfeatureextraction.py.
 
     Output:
         segment_directory/
@@ -465,9 +624,6 @@ def save_sepformer_segments(
             window_000000_out_00.wav
             window_000000_out_01.wav
             ...
-
-    segments.csv columns:
-        file, start, end, window, out, level_db, rel_db
     """
     segment_directory.mkdir(
         parents=True,
@@ -479,8 +635,8 @@ def save_sepformer_segments(
     for window_index, region in enumerate(
         separation_results
     ):
-        start = float(region["start"])
-        end = float(region["end"])
+        start_time = float(region["start"])
+        end_time = float(region["end"])
         sample_rate = int(region["fs"])
 
         sources = np.asarray(
@@ -490,7 +646,10 @@ def save_sepformer_segments(
 
         rms_values = np.sqrt(
             np.mean(
-                np.square(sources, dtype=np.float64),
+                np.square(
+                    sources,
+                    dtype=np.float64,
+                ),
                 axis=1,
             )
             + 1e-12
@@ -502,13 +661,17 @@ def save_sepformer_segments(
         )
 
         for output_index, source in enumerate(sources):
+            source_rms = max(
+                float(rms_values[output_index]),
+                1e-12,
+            )
+
             level_db = 20.0 * np.log10(
-                max(float(rms_values[output_index]), 1e-12)
+                source_rms
             )
 
             rel_db = 20.0 * np.log10(
-                max(float(rms_values[output_index]), 1e-12)
-                / strongest_rms
+                source_rms / strongest_rms
             )
 
             filename = (
@@ -525,8 +688,8 @@ def save_sepformer_segments(
             metadata.append(
                 {
                     "file": filename,
-                    "start": start,
-                    "end": end,
+                    "start": start_time,
+                    "end": end_time,
                     "window": window_index,
                     "out": output_index,
                     "level_db": level_db,
@@ -566,7 +729,7 @@ def save_sepformer_segments(
 
 
 # =============================================================================
-# B2: batched MFCC, GMM scoring and clustering
+# B2: MFCC, GMM and clustering compatibility boundary
 # =============================================================================
 
 def run_b2(
@@ -579,23 +742,8 @@ def run_b2(
     """
     Execute Block 2.
 
-    This is the deliberate compatibility boundary for B2.
-
-    Current completed part:
-        - Two-pass, recording-level-CMVN MFCC extraction
-        - Bounded feature batches
-        - One .npy feature file per separated segment
-        - segment_features.csv metadata
-
-    Remaining connection:
-        The final GMM and clustering wrapper should consume feature_directory
-        and return CandidateSet.
-
-    Expected B2 output:
-        CandidateSet with:
-            candidate_set.candidates
-            candidate_set.warnings
-            candidate_set.settings
+    The batched MFCC stage is connected. Replace the marked section with the
+    final public GMM/clustering function when that function is available.
     """
     print_stage("B2.1 BATCHED MFCC EXTRACTION")
 
@@ -612,10 +760,9 @@ def run_b2(
 
     print_stage("B2.2 GMM SCORING AND CLUSTERING")
 
-    # ---------------------------------------------------------------------
-    # TODO: Replace this section with the finalized batch B2 public function.
+    # TODO: Connect the final B2 batch wrapper here.
     #
-    # Recommended final interface:
+    # Example:
     #
     # from b2_pipeline import run_speaker_analysis
     #
@@ -626,32 +773,22 @@ def run_b2(
     # )
     #
     # return candidate_set
-    # ---------------------------------------------------------------------
 
     raise NotImplementedError(
         "\nBatched MFCC extraction completed successfully.\n"
-        "The final batch GMM/clustering wrapper is not connected yet.\n"
-        "Replace the TODO inside run_b2() with the finalized B2 function."
+        "The final batch GMM/clustering wrapper is not connected yet."
     )
 
 
 # =============================================================================
-# B3: assignment, tracking and final timeline
+# B3
 # =============================================================================
 
 def run_b3(
     candidate_set: Any,
     output_directory: Path,
-) -> list:
-    """
-    Execute Block 3 on the complete B2 candidate list.
+) -> list"""Execute Hungarian assignment, Viterbi tracking and timeline building."""
 
-    Input:
-        CandidateSet produced by B2.
-
-    Output:
-        Final chronological diarization timeline.
-    """
     candidates = candidate_set.candidates
 
     if not candidates:
@@ -667,7 +804,7 @@ def run_b3(
         minimum_margin=HUNGARIAN_MINIMUM_MARGIN,
     )
 
-    print(f"Candidate count: {len(assigned)}")
+    print(f"Assigned candidates: {len(assigned)}")
 
     print_stage("B3.2 VITERBI TEMPORAL TRACKING")
 
@@ -708,58 +845,11 @@ def run_b3(
 
 
 # =============================================================================
-# General helpers
-# =============================================================================
-
-def print_stage(title: str) -> None:
-    """Print a consistent stage heading."""
-
-    print()
-    print("=" * 72)
-    print(title)
-    print("=" * 72)
-
-
-def print_pipeline_summary(
-    session: str,
-    track: str,
-    audio_path: Path,
-    vad_path: Path,
-    sample_rate: int,
-    audio: np.ndarray,
-    speech_intervals: list[tuple[float, float]],
-) -> None:
-    """Print an input summary."""
-
-    recording_duration = len(audio) / sample_rate
-
-    speech_duration = sum(
-        end - start
-        for start, end in speech_intervals
-    )
-
-    print_stage("PIPELINE INPUT")
-
-    print(f"Session:          {session}")
-    print(f"Track:            {track}")
-    print(f"Audio:            {audio_path}")
-    print(f"Oracle VAD:       {vad_path}")
-    print(f"Sample rate:      {sample_rate} Hz")
-    print(f"Duration:         {recording_duration:.2f} s")
-    print(f"Speech intervals: {len(speech_intervals)}")
-    print(f"Speech duration:  {speech_duration:.2f} s")
-    print(
-        f"Speech coverage:  "
-        f"{100.0 * speech_duration / recording_duration:.2f}%"
-    )
-
-
-# =============================================================================
 # Complete orchestration
 # =============================================================================
 
 def main() -> None:
-    """Execute the complete offline batch pipeline."""
+    """Execute the offline batch pipeline."""
 
     args = parse_args()
 
@@ -774,6 +864,17 @@ def main() -> None:
         session=args.session,
         track=args.track,
     )
+
+    processing_intervals = select_processing_regions(
+        intervals=speech_intervals,
+        max_regions=args.max_regions,
+        max_region_duration=args.max_region_duration,
+    )
+
+    if not processing_intervals:
+        raise ValueError(
+            "No regions were selected for SepFormer processing."
+        )
 
     session_output_directory = (
         args.out_dir
@@ -825,6 +926,7 @@ def main() -> None:
         sample_rate=sample_rate,
         audio=audio,
         speech_intervals=speech_intervals,
+        processing_intervals=processing_intervals,
     )
 
     # ---------------------------------------------------------------------
@@ -834,13 +936,15 @@ def main() -> None:
     b1_result = run_b1(
         audio=audio,
         sample_rate=sample_rate,
-        speech_intervals=speech_intervals,
+        full_speech_intervals=speech_intervals,
+        separation_intervals=processing_intervals,
         separator_model=args.model,
         separator_device=args.device,
         separator_context=args.separator_context,
+        skip_wiener=args.skip_wiener,
     )
 
-    if args.save_wiener:
+    if args.save_wiener and not args.skip_wiener:
         wiener_path = (
             b1_directory
             / f"{args.session}_{args.track}_wiener.wav"
@@ -855,9 +959,7 @@ def main() -> None:
         print(f"Wiener WAV: {wiener_path}")
 
     save_sepformer_segments(
-        separation_results=(
-            b1_result["separation_results"]
-        ),
+        separation_results=b1_result["separation_results"],
         segment_directory=segment_directory,
     )
 
@@ -865,7 +967,6 @@ def main() -> None:
         print_stage("PIPELINE STOPPED AFTER B1")
         return
 
-    # The complete original and enhanced recordings are no longer required.
     del audio
     del b1_result["enhanced_audio"]
     gc.collect()
@@ -885,13 +986,10 @@ def main() -> None:
     except NotImplementedError as error:
         print(error)
 
-        if args.stop_after in {"features", "b2", "b3"}:
-            print_stage(
-                "PIPELINE STOPPED AT THE B2 COMPATIBILITY BOUNDARY"
-            )
-            return
-
-        raise
+        print_stage(
+            "PIPELINE STOPPED AT THE B2 COMPATIBILITY BOUNDARY"
+        )
+        return
 
     for warning in candidate_set.warnings:
         print(f"warning: {warning}")
@@ -905,7 +1003,6 @@ def main() -> None:
         print_stage("PIPELINE STOPPED AFTER B2")
         return
 
-    # Separated waveforms are no longer needed after B2 has created candidates.
     del b1_result["separation_results"]
     gc.collect()
 
@@ -920,10 +1017,10 @@ def main() -> None:
 
     print_stage("PIPELINE COMPLETE")
 
-    print(f"Session:          {args.session}")
-    print(f"Track:            {args.track}")
-    print(f"Speaker intervals:{len(timeline):>8}")
-    print(f"Output directory: {session_output_directory}")
+    print(f"Session:           {args.session}")
+    print(f"Track:             {args.track}")
+    print(f"Speaker intervals: {len(timeline)}")
+    print(f"Output directory:  {session_output_directory}")
 
 
 if __name__ == "__main__":
