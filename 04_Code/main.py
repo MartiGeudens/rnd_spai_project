@@ -787,7 +787,8 @@ def run_b2(
 def run_b3(
     candidate_set: Any,
     output_directory: Path,
-) -> list"""Execute Hungarian assignment, Viterbi tracking and timeline building."""
+) -> list[Any]:
+    """Execute Hungarian assignment, Viterbi tracking and timeline building."""
 
     candidates = candidate_set.candidates
 
