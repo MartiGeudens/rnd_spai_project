@@ -10,7 +10,7 @@ Inputs
               by a teammate; read with load_ubm() from an sklearn GaussianMixture (.pkl / .joblib,
               saved with joblib or pickle), a .npz or a dict
 
-Feature columns: the MFCCs come from SpeechFeatureExtractor.extract_mfcc(signal, num_ceps=20), so
+Feature columns: the MFCCs come from speechfeatureextraction.extract_recording_mfcc(signal, num_ceps=20), so
 columns c0..c19. FEATURE_COLUMNS = slice(1, 20) uses c1..c19 and drops c0 (loudness), as in the BIC
 step. The team's UBM holds c0..c19; load_ubm() removes its c0 dimension (UBM_KEEP_DIMS). For a
 diagonal GMM this is exact: the weights stay, and the c0 column of the means and variances is left out.
@@ -42,11 +42,11 @@ Method
 The UBM provided by the team: ubm_512.pkl
 ------------------------------------------
   - sklearn GaussianMixture, 512 Gaussians, covariance_type="diag", 20 features (c0..c19 of
-    extract_mfcc(num_ceps=20)), float32; k-means start, random_state=42, converged after 82 EM
+    extract_recording_mfcc(num_ceps=20)), float32; k-means start, random_state=42, converged after 82 EM
     iterations, average log-likelihood -22.96 per frame; sklearn 1.9.1
   - saved with joblib (the arrays are stored inline), so it is read with joblib.load; plain
     pickle.load cannot read it. joblib comes with scikit-learn.
-  - its features are normalised (overall mean 0, variance 1 per coefficient), like the extractor's CMVN
+  - its features are normalised (overall mean 0, variance 1 per coefficient), like recording-level CMVN
   - 7 variances of one Gaussian are below VAR_FLOOR (1e-3) and are raised to it (with a warning)
   - trained on the individual headset (close-talk) recordings, not on D1 or R1 audio (teammate,
     2026-11-16). Headsets are allowed for training, but the test features come from a far-field
@@ -60,8 +60,8 @@ What any UBM must match
   - diagonal covariances (sklearn covariance_type="diag")
   - trained only on training sessions of the same track (D1 audio for the D1 UBM); ubm_512.pkl
     does not meet this yet (headset audio)
-  - exactly the same feature chain as at test time: Wiener filter -> 16 kHz -> SpeechFeatureExtractor
-    -> CMVN over the whole recording; the same coefficients (c0..c19, of which c1..c19 are used);
+  - exactly the same feature chain as at test time: Wiener filter -> 16 kHz -> extract_recording_mfcc
+    -> CMVN over all frames of the whole recording; the same coefficients (c0..c19, c1..c19 used);
     no deltas unless both sides use them
   - delivered as an sklearn GaussianMixture (joblib or pickle), or a .npz with weights (K,),
     means (K, D), variances (K, D)
@@ -77,11 +77,12 @@ Known limits
     pairs (EER against the reference RTTM, D1 vs R1, R1 near vs far pieces) and a synthetic sanity
     check.
 
-Calling it from main.py (once the pipeline order is fixed; main.py is not changed yet)
+Calling it from main.py
 -------------------------------------------------------------------------------------
+    from speechfeatureextraction import extract_recording_mfcc
     from gmm_speaker_scoring import GmmSpeakerScorer, load_ubm
 
-    mfcc = SpeechFeatureExtractor(16000).extract_mfcc(audio16, num_ceps=20)   # (T, 20): c0..c19
+    mfcc, stats = extract_recording_mfcc(audio16, num_ceps=20)   # (T, 20): c0..c19
     ubm = load_ubm("ubm_512.pkl")                                # UBM of this track; c0 removed -> 19 dims
     scores = GmmSpeakerScorer(ubm).score(mfcc, seg_result)       # same mfcc as the BIC step
     for w in scores.warnings:
@@ -103,7 +104,7 @@ from scipy.special import logsumexp
 
 # ============================================================================ settings
 
-FEATURE_COLUMNS = slice(1, 20)     # c1..c19 of extract_mfcc(num_ceps=20): c0 (loudness) dropped
+FEATURE_COLUMNS = slice(1, 20)     # c1..c19 of extract_recording_mfcc(num_ceps=20): c0 dropped
 UBM_KEEP_DIMS = slice(1, None)     # the team's UBM holds c0..c19: keep its c1..c19 dimensions
 RELEVANCE = 16.0                   # MAP relevance factor r
 TOP_C = 5                          # UBM Gaussians per frame used for scoring (None = all)

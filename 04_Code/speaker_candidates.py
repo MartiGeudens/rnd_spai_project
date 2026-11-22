@@ -40,24 +40,20 @@ Three kinds of candidates
 
 Stream features
 ---------------
-SpeechFeatureExtractor.extract_mfcc always ends with CMVN computed from the signal it is given. On a
-~0.6 s stream that would remove the stream's own average spectrum, which carries much of the speaker
-identity, and make it unlike the mixture features and the UBM (both use recording-level CMVN). So the
-streams are normalised with the statistics of the whole recording:
-  raw_mfcc()        the extractor's own steps (pre-emphasis, frames, FFT, mel, DCT) without its CMVN
-  recording_mfcc()  the recording's MFCC exactly as extract_mfcc(audio, num_ceps=20) gives it, plus the
-                    mean and spread its CMVN used
-  stream features = (raw_mfcc(stream) - mean) / (spread + 1e-8)
-Per-stream CMVN (extract_mfcc on the stream itself) is the alternative to compare later.
+The full mixture recording is normalised once by speechfeatureextraction.extract_recording_mfcc().
+On a ~0.6 s stream, per-stream CMVN would remove its own average spectrum, which carries much of the
+speaker identity. Stream frames therefore use the same whole-recording mean and standard deviation:
+  raw_mfcc()       the shared pre-emphasis, framing, FFT, mel and DCT implementation
+  recording_mfcc() the full-recording MFCC matrix plus its mean and standard deviation
+  stream features = (raw_mfcc(stream) - mean) / (std + 1e-8)
 
 Streams come from SepformerSeparator.separate_regions() (sepformer_separation.py): one dict per
 overlap region with start, end, fs and sources (n_sources, n_samples), sample 0 at time start. Use the
 16 kHz model (speechbrain/sepformer-whamr16k): the default 8 kHz model leaves nothing above 4 kHz,
 which the features (mel filters up to 8 kHz) and the speaker models do not expect (a warning is given).
 
-Calling it from main.py (once the pipeline order is fixed; main.py is not changed yet)
+Calling it from main.py
 -------------------------------------------------------------------------------------
-    from speechfeatureextraction import SpeechFeatureExtractor
     from sepformer_separation import SepformerSeparator
     from bic_segmentation import BicSegmenter, solo_segments
     from gmm_speaker_scoring import GmmSpeakerScorer, load_ubm
@@ -67,11 +63,10 @@ Calling it from main.py (once the pipeline order is fixed; main.py is not change
     from overlap_assignment import assign_overlap_speakers
 
     # vad = oracle speech intervals (validated_intervals); overlaps = overlap regions (detector)
-    extractor = SpeechFeatureExtractor(16000)
-    mfcc, stats = recording_mfcc(extractor, audio16)            # = extract_mfcc(audio16, num_ceps=20)
+    mfcc, stats = recording_mfcc(audio16)                       # one full-recording (T, 20) matrix
     seg = BicSegmenter().segment(mfcc, solo_segments(vad, overlaps), duration_s=len(audio16) / 16000)
     regions = SepformerSeparator("speechbrain/sepformer-whamr16k").separate_regions(audio16, 16000, overlaps)
-    streams = stream_features(extractor, streams_from_regions(regions), stats)
+    streams = stream_features(streams_from_regions(regions), stats)
     scorer = GmmSpeakerScorer(load_ubm("ubm_512.pkl"))
 
     # stream_mode "cluster" (now): the streams also go through the GMM step and the clustering
@@ -102,10 +97,18 @@ import pandas as pd
 
 from bic_segmentation import frame_range, mfcc_frame_times, solo_segments
 from gmm_speaker_scoring import _write_csv, llr
+from speechfeatureextraction import (
+    DEFAULT_NUM_CEPS,
+    FRAME_LENGTH_MS,
+    FRAME_SHIFT_MS,
+    SAMPLE_RATE,
+    extract_recording_mfcc,
+    raw_mfcc as _extract_raw_mfcc,
+)
 
 # ============================================================================ settings
 
-NUM_CEPS = 20            # extract_mfcc(num_ceps=20): c0..c19, as the team's UBM
+NUM_CEPS = DEFAULT_NUM_CEPS
 STREAM_MODE = "cluster"  # "cluster" (streams go through GMM + clustering) or "score" (scored only)
 MIN_STREAM_FRAMES = 5    # shorter streams are skipped (50 ms)
 MIN_GAP_FRAMES = 3       # shorter gap stretches are skipped (30 ms)
@@ -117,20 +120,22 @@ REQUIRED = ("segment_id", "start_time", "end_time", "overlap_group", "source_ind
 
 # ============================================================================ features
 
-def raw_mfcc(extractor, signal, num_ceps: int = NUM_CEPS) -> np.ndarray:
-    """(frames, num_ceps) MFCCs with the extractor's own steps, stopping before its CMVN."""
-    frames = extractor.frame_and_window(extractor.pre_emphasis(np.asarray(signal)))
-    mel = extractor.apply_mel_filters(extractor.fft_and_modulus(frames))
-    return extractor.discrete_cosine_transform(mel, num_ceps=num_ceps)
+def raw_mfcc(signal, num_ceps: int = NUM_CEPS) -> np.ndarray:
+    """MFCC frames without CMVN, using the shared recording feature implementation."""
+    return _extract_raw_mfcc(signal, num_ceps=num_ceps)
 
 
-def recording_mfcc(extractor, audio, num_ceps: int = NUM_CEPS) -> tuple[np.ndarray, tuple[np.ndarray, np.ndarray]]:
-    """(mfcc, (mean, std)): the recording's MFCC exactly as extract_mfcc(audio, num_ceps) returns it,
-    and the CMVN statistics it used (needed to normalise the streams the same way)."""
-    raw = raw_mfcc(extractor, audio, num_ceps)
-    mean = raw.mean(axis=0)
-    std = (raw - mean).std(axis=0)
-    return (raw - mean) / (std + 1e-8), (mean, std)
+def recording_mfcc(
+    audio,
+    num_ceps: int = NUM_CEPS,
+    batch_frames: int = 4096,
+) -> tuple[np.ndarray, tuple[np.ndarray, np.ndarray]]:
+    """Full-recording MFCCs and CMVN statistics for normalising separated streams."""
+    return extract_recording_mfcc(
+        audio,
+        num_ceps=num_ceps,
+        batch_frames=batch_frames,
+    )
 
 
 @dataclass
@@ -167,20 +172,28 @@ class StreamSet:
     warnings: list[str] = field(default_factory=list)
 
 
-def stream_features(extractor, streams: list[Stream], stats, num_ceps: int = NUM_CEPS,
+def stream_features(streams: list[Stream], stats, num_ceps: int = NUM_CEPS,
                     min_frames: int = MIN_STREAM_FRAMES) -> StreamSet:
     """MFCCs of every stream, normalised with the recording's (mean, std) from recording_mfcc()."""
     mean, std = stats
-    fs = extractor.sample_rate
-    frame_len, step = int(round(0.020 * fs)), int(round(0.010 * fs))     # extractor defaults: 20 ms / 10 ms
+    mean = np.asarray(mean)
+    std = np.asarray(std)
+    if mean.shape != (num_ceps,) or std.shape != (num_ceps,):
+        raise ValueError(
+            f"CMVN stats must each have shape ({num_ceps},); "
+            f"got mean {mean.shape} and std {std.shape}"
+        )
+    fs = SAMPLE_RATE
+    frame_len = int(round(FRAME_LENGTH_MS / 1000 * fs))
+    step = int(round(FRAME_SHIFT_MS / 1000 * fs))
     kept, feats, times, skipped, high_share = [], [], [], [], []
     for s in streams:
         if s.fs != fs:
-            raise ValueError(f"{s.segment_id}: stream at {s.fs} Hz but the extractor works at {fs} Hz")
+            raise ValueError(f"{s.segment_id}: stream at {s.fs} Hz but features require {fs} Hz")
         if len(s.signal) < frame_len + min_frames * step:
             skipped.append(s.segment_id)
             continue
-        X = (raw_mfcc(extractor, s.signal, num_ceps) - mean) / (std + 1e-8)
+        X = (raw_mfcc(s.signal, num_ceps) - mean) / (std + 1e-8)
         kept.append(s)
         feats.append(X)
         times.append(mfcc_frame_times(len(X), fs, 20, 10, offset_s=s.start))

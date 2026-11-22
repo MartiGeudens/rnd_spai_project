@@ -1,9 +1,8 @@
-"""Batched MFCC extraction for separated 2-second segment WAV files.
+"""Batched MFCC extraction for recordings and separated stream WAV files.
 
-The input is a folder containing segments.csv and the WAV files named in that
-CSV.  Processing is two-pass: the first pass calculates recording-level CMVN
-statistics, and the second pass yields normalised features one bounded batch at
-a time.
+Recording features are calculated in bounded frame batches. A first pass
+collects recording-level CMVN statistics and a second pass normalises the
+frames. The segment-CSV interface remains available for standalone exports.
 """
 
 from __future__ import annotations
@@ -11,15 +10,23 @@ from __future__ import annotations
 import argparse
 import json
 from dataclasses import dataclass
+from math import gcd
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
+from scipy.signal import resample_poly
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 SAMPLE_RATE = 16000
 FRAME_LENGTH_MS = 20
 FRAME_SHIFT_MS = 10
 DEFAULT_BATCH_SIZE = 16
+DEFAULT_FRAME_BATCH_SIZE = 4096
+DEFAULT_NUM_CEPS = 20
 
 
 @dataclass
@@ -35,11 +42,22 @@ class SegmentFeatures:
     frame_times: np.ndarray
 
 
-def pre_emphasis(signal: np.ndarray, coefficient: float = 0.97) -> np.ndarray:
+def pre_emphasis(
+    signal: np.ndarray,
+    coefficient: float = 0.97,
+    previous_sample: float | None = None,
+) -> np.ndarray:
     signal = np.asarray(signal, dtype=np.float32)
     if signal.size == 0:
         return signal
-    return np.append(signal[0], signal[1:] - coefficient * signal[:-1])
+    emphasized = np.empty_like(signal)
+    emphasized[0] = (
+        signal[0]
+        if previous_sample is None
+        else signal[0] - coefficient * previous_sample
+    )
+    emphasized[1:] = signal[1:] - coefficient * signal[:-1]
+    return emphasized
 
 
 def frame_and_window(signal: np.ndarray) -> np.ndarray:
@@ -65,11 +83,20 @@ def frame_and_window(signal: np.ndarray) -> np.ndarray:
     return (frames * hamming).astype(np.float32)
 
 
-def raw_mfcc(signal: np.ndarray, num_ceps: int = 12,
-             num_filters: int = 40, fft_size: int = 512) -> np.ndarray:
+def raw_mfcc(
+    signal: np.ndarray,
+    num_ceps: int = DEFAULT_NUM_CEPS,
+    num_filters: int = 40,
+    fft_size: int = 512,
+    previous_sample: float | None = None,
+) -> np.ndarray:
     """Return MFCC frames without CMVN."""
+    if num_ceps <= 0:
+        raise ValueError("num_ceps must be positive")
     signal = np.asarray(signal, dtype=np.float32)
-    frames = frame_and_window(pre_emphasis(signal))
+    frames = frame_and_window(
+        pre_emphasis(signal, previous_sample=previous_sample)
+    )
     if len(frames) == 0:
         return np.zeros((0, num_ceps), dtype=np.float32)
 
@@ -108,6 +135,134 @@ def raw_mfcc(signal: np.ndarray, num_ceps: int = 12,
     return mfcc
 
 
+def resample_audio(
+    signal: np.ndarray,
+    sample_rate: int,
+    target_rate: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Resample mono audio to the feature sample rate."""
+    signal = np.asarray(signal, dtype=np.float32)
+    if signal.ndim != 1:
+        raise ValueError(f"expected mono audio, got shape {signal.shape}")
+    if sample_rate <= 0 or target_rate <= 0:
+        raise ValueError("sample rates must be positive")
+    if not np.all(np.isfinite(signal)):
+        raise ValueError("audio contains NaN or Inf")
+    if sample_rate == target_rate:
+        return signal
+
+    divisor = gcd(sample_rate, target_rate)
+    return resample_poly(
+        signal,
+        target_rate // divisor,
+        sample_rate // divisor,
+    ).astype(np.float32)
+
+
+def _recording_frame_count(n_samples: int) -> int:
+    if n_samples <= 0:
+        return 0
+    frame_length = int(round(FRAME_LENGTH_MS / 1000 * SAMPLE_RATE))
+    frame_step = int(round(FRAME_SHIFT_MS / 1000 * SAMPLE_RATE))
+    return 1 + max(0, int(np.ceil((n_samples - frame_length) / frame_step)))
+
+
+def iter_recording_mfcc_batches(
+    signal: np.ndarray,
+    num_ceps: int = DEFAULT_NUM_CEPS,
+    batch_frames: int = DEFAULT_FRAME_BATCH_SIZE,
+):
+    """Yield (first_frame, raw_mfcc) batches on one continuous recording grid."""
+    signal = np.asarray(signal, dtype=np.float32)
+    if signal.ndim != 1:
+        raise ValueError(f"expected mono audio, got shape {signal.shape}")
+    if batch_frames <= 0:
+        raise ValueError("batch_frames must be positive")
+    if not np.all(np.isfinite(signal)):
+        raise ValueError("audio contains NaN or Inf")
+
+    frame_length = int(round(FRAME_LENGTH_MS / 1000 * SAMPLE_RATE))
+    frame_step = int(round(FRAME_SHIFT_MS / 1000 * SAMPLE_RATE))
+    n_frames = _recording_frame_count(len(signal))
+
+    for first_frame in range(0, n_frames, batch_frames):
+        end_frame = min(first_frame + batch_frames, n_frames)
+        first_sample = first_frame * frame_step
+        end_sample = min(
+            len(signal),
+            (end_frame - 1) * frame_step + frame_length,
+        )
+        previous_sample = (
+            float(signal[first_sample - 1])
+            if first_sample > 0
+            else None
+        )
+        features = raw_mfcc(
+            signal[first_sample:end_sample],
+            num_ceps=num_ceps,
+            previous_sample=previous_sample,
+        )
+        expected_frames = end_frame - first_frame
+        if len(features) != expected_frames:
+            raise RuntimeError(
+                f"feature batch at frame {first_frame} has {len(features)} "
+                f"frames; expected {expected_frames}"
+            )
+        yield first_frame, features
+
+
+def extract_recording_mfcc(
+    signal: np.ndarray,
+    num_ceps: int = DEFAULT_NUM_CEPS,
+    batch_frames: int = DEFAULT_FRAME_BATCH_SIZE,
+) -> tuple[np.ndarray, tuple[np.ndarray, np.ndarray]]:
+    """Extract full-recording MFCCs with two-pass, whole-recording CMVN.
+
+    The returned array has one row per frame on the recording timeline.
+    """
+    if num_ceps <= 0:
+        raise ValueError("num_ceps must be positive")
+    signal = np.asarray(signal, dtype=np.float32)
+    n_frames = _recording_frame_count(len(signal))
+    if n_frames == 0:
+        raise ValueError("cannot extract MFCCs from an empty recording")
+    if batch_frames <= 0:
+        raise ValueError("batch_frames must be positive")
+
+    mean = np.zeros(num_ceps, dtype=np.float64)
+    sum_squared_deviations = np.zeros(num_ceps, dtype=np.float64)
+    frame_count = 0
+    for _, batch in iter_recording_mfcc_batches(
+        signal, num_ceps=num_ceps, batch_frames=batch_frames
+    ):
+        values = batch.astype(np.float64)
+        batch_count = len(values)
+        batch_mean = values.mean(axis=0)
+        batch_m2 = np.square(values - batch_mean).sum(axis=0)
+        combined_count = frame_count + batch_count
+        delta = batch_mean - mean
+        sum_squared_deviations += (
+            batch_m2
+            + np.square(delta) * frame_count * batch_count / combined_count
+        )
+        mean += delta * batch_count / combined_count
+        frame_count = combined_count
+
+    variance = np.maximum(sum_squared_deviations / frame_count, 0.0)
+    std = np.sqrt(variance)
+    mean = mean.astype(np.float32)
+    std = std.astype(np.float32)
+
+    features = np.empty((n_frames, num_ceps), dtype=np.float32)
+    for first_frame, batch in iter_recording_mfcc_batches(
+        signal, num_ceps=num_ceps, batch_frames=batch_frames
+    ):
+        end_frame = first_frame + len(batch)
+        features[first_frame:end_frame] = (batch - mean) / (std + 1e-8)
+
+    return features, (mean, std)
+
+
 def mfcc_frame_times(n_frames: int, start_s: float = 0.0) -> np.ndarray:
     """Absolute centre time of every MFCC frame on the recording timeline."""
     frame_length = int(round(FRAME_LENGTH_MS / 1000 * SAMPLE_RATE))
@@ -127,7 +282,7 @@ def vad_frame_mask(n_frames: int, start_s: float, vad_intervals) -> np.ndarray:
     return mask
 
 
-def load_segment_csv(segment_dir) -> tuple[Path, "pandas.DataFrame"]:
+def load_segment_csv(segment_dir) -> tuple[Path, "pd.DataFrame"]:
     """Load segments.csv and validate every referenced WAV file."""
     import pandas as pd
 
@@ -150,7 +305,8 @@ def load_segment_csv(segment_dir) -> tuple[Path, "pandas.DataFrame"]:
 
 
 def iter_segment_feature_batches(segment_dir, vad_intervals=None,
-                                 num_ceps: int = 12, batch_size: int = DEFAULT_BATCH_SIZE,
+                                 num_ceps: int = DEFAULT_NUM_CEPS,
+                                 batch_size: int = DEFAULT_BATCH_SIZE,
                                  normalize=None) :
     """Yield bounded batches of raw or recording-normalised segment features."""
     if batch_size <= 0:
@@ -197,7 +353,7 @@ def iter_segment_feature_batches(segment_dir, vad_intervals=None,
 
 
 def compute_recording_cmvn(segment_dir, vad_intervals=None,
-                           num_ceps: int = 12,
+                           num_ceps: int = DEFAULT_NUM_CEPS,
                            batch_size: int = DEFAULT_BATCH_SIZE):
     """Calculate mean and standard deviation over all oracle-VAD speech frames."""
     sum_values = np.zeros(num_ceps, dtype=np.float64)
@@ -226,7 +382,7 @@ def compute_recording_cmvn(segment_dir, vad_intervals=None,
 
 
 def process_segment_csv(segment_dir, vad_intervals=None,
-                        num_ceps: int = 12,
+                        num_ceps: int = DEFAULT_NUM_CEPS,
                         batch_size: int = DEFAULT_BATCH_SIZE,
                         cmvn: bool = True):
     """Yield recording-normalised feature batches for a segment folder."""
@@ -240,7 +396,7 @@ def process_segment_csv(segment_dir, vad_intervals=None,
 
 
 def save_segment_features(segment_dir, out_dir, vad_intervals=None,
-                          num_ceps: int = 12,
+                          num_ceps: int = DEFAULT_NUM_CEPS,
                           batch_size: int = DEFAULT_BATCH_SIZE,
                           cmvn: bool = True) -> Path:
     """Save one `.npy` feature array per segment and a metadata CSV."""
@@ -280,7 +436,7 @@ def main() -> None:
     parser.add_argument("segment_dir", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
-    parser.add_argument("--num-ceps", type=int, default=12)
+    parser.add_argument("--num-ceps", type=int, default=DEFAULT_NUM_CEPS)
     parser.add_argument("--vad-json", type=Path,
                         help="JSON list [[start_s, end_s], ...]")
     parser.add_argument("--raw", action="store_true")

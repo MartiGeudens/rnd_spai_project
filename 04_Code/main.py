@@ -4,25 +4,26 @@ Offline batch pipeline for ESD-ON speaker diarization.
 Pipeline:
     1. Load one complete D1 or R1 recording.
     2. Load and validate Oracle VAD intervals.
-    3. Apply adaptive Wiener filtering to the complete recording.
-    4. Select all or a limited subset of Oracle speech intervals.
-    5. Run SepFormer on the selected speech intervals.
-    6. Save separated 16 kHz segments and segments.csv.
-    7. Extract batched MFCC features with recording-level CMVN.
-    8. Run B2 speaker scoring and clustering.
-    9. Apply Hungarian overlap assignment.
-   10. Apply Viterbi temporal tracking.
-   11. Build and save the final diarization timeline.
+    3. Detect overlap using the trained audio-only overlap detector.
+    4. Apply adaptive Wiener filtering to the complete recording.
+    5. Run SepFormer on all or a limited subset of detected overlap regions.
+    6. Extract full-recording MFCCs in bounded frame batches with CMVN.
+    7. Run BIC solo-speech segmentation, GMM scoring and clustering.
+    8. Apply Hungarian overlap assignment.
+    9. Apply Viterbi temporal tracking.
+   10. Build and save the final diarization timeline.
 
 Execution model:
     This is an offline batch pipeline. Each stage finishes before the next
     stage begins.
 
 Smoke testing:
-    --max-regions limits only the number of regions sent to SepFormer.
-    --max-region-duration clips only the selected SepFormer regions.
+    --max-regions limits only the number of detected overlap regions sent to
+    SepFormer. --max-region-duration clips only those selected regions.
     The Wiener filter still receives the complete Oracle VAD so that speech
     outside the smoke-test regions is not mistaken for noise.
+    A trained overlap model and a track-specific UBM are required for a full
+    run; train the overlap detector with scripts/train_overlap.py.
 
 Examples:
     Full B1:
@@ -50,6 +51,7 @@ from __future__ import annotations
 import argparse
 import csv
 import gc
+import json
 from pathlib import Path
 from typing import Any
 
@@ -72,8 +74,26 @@ from src.config import (
 
 from wiener_filter import adaptive_wiener_filter
 from sepformer_separation import SepformerSeparator
-from speechfeatureextraction import save_segment_features
+from speechfeatureextraction import (
+    DEFAULT_FRAME_BATCH_SIZE,
+    SAMPLE_RATE,
+    extract_recording_mfcc,
+    resample_audio,
+)
+
+from ahc_clustering import AhcClusterer
+from bic_segmentation import BicSegmenter, solo_segments
+from diarization import overlap as overlap_detector
+from diarization.features import frame_mask
+from gmm_speaker_scoring import GmmSpeakerScorer, load_ubm
 from overlap_assignment import assign_overlap_speakers
+from speaker_candidates import (
+    CandidateSet,
+    CandidateBuilder,
+    extend_with_streams,
+    stream_features,
+    streams_from_regions,
+)
 from speaker_tracking import track_speakers_over_time
 from timeline_builder import (
     build_speaker_timeline,
@@ -90,7 +110,7 @@ SEPARATOR_OUTPUT_RATE = 16_000
 SEPARATOR_CONTEXT_SECONDS = 0.5
 
 MFCC_NUM_CEPS = 20
-MFCC_BATCH_SIZE = 16
+MFCC_BATCH_FRAMES = DEFAULT_FRAME_BATCH_SIZE
 
 HUNGARIAN_MINIMUM_SCORE: float | None = None
 HUNGARIAN_MINIMUM_MARGIN: float | None = None
@@ -170,9 +190,11 @@ def parse_args() -> argparse.Namespace:
 
     parser.add_argument(
         "--mfcc-batch-size",
+        "--mfcc-batch-frames",
+        dest="mfcc_batch_frames",
         type=int,
-        default=MFCC_BATCH_SIZE,
-        help="Number of segment WAVs processed per MFCC batch.",
+        default=MFCC_BATCH_FRAMES,
+        help="Number of recording frames processed per MFCC batch.",
     )
 
     parser.add_argument(
@@ -180,6 +202,20 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=MFCC_NUM_CEPS,
         help="Number of MFCC coefficients.",
+    )
+
+    parser.add_argument(
+        "--ubm",
+        type=Path,
+        default=None,
+        help="Track-specific diagonal GMM UBM file required for B2 scoring.",
+    )
+
+    parser.add_argument(
+        "--overlap-threshold",
+        type=float,
+        default=0.5,
+        help="Decision threshold for the trained audio-only overlap detector.",
     )
 
     parser.add_argument(
@@ -343,6 +379,30 @@ def load_oracle_vad(
         )
 
     return validated
+
+
+def detect_overlap_regions(
+    audio: np.ndarray,
+    sample_rate: int,
+    speech_intervals: list[tuple[float, float]],
+    session: str,
+    threshold: float,
+) -> list[tuple[float, float]]:
+    """Detect overlap from audio features, restricted to oracle-VAD speech frames."""
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError("--overlap-threshold must be between 0 and 1.")
+
+    model = overlap_detector.load_model(session)
+    audio16 = resample_audio(audio, sample_rate, SAMPLE_RATE)
+    features = overlap_detector.detector_features(audio16, speech_intervals)
+    speech_mask = frame_mask(speech_intervals, len(features))
+    probabilities = overlap_detector.posterior(model, features, speech_mask)
+    mask = overlap_detector.detect(
+        probabilities,
+        speech_mask,
+        threshold=threshold,
+    )
+    return overlap_detector.mask_to_regions(mask)
 
 
 def load_session_input(
@@ -566,6 +626,17 @@ def run_b1(
     print(f"Model:   {separator_model}")
     print(f"Regions: {len(separation_intervals)}")
 
+    if not separation_intervals:
+        print("No overlap regions detected; SepFormer is not needed.")
+        return {
+            "enhanced_audio": enhanced_audio,
+            "wiener_debug": wiener_debug,
+            "speech_intervals": full_speech_intervals,
+            "separation_intervals": separation_intervals,
+            "separation_results": [],
+            "separator_sample_rate": SEPARATOR_OUTPUT_RATE,
+        }
+
     separator = SepformerSeparator(
         source=separator_model,
         savedir=str(
@@ -608,7 +679,7 @@ def run_b1(
 
 
 # =============================================================================
-# B1-to-B2 disk interchange
+# B1 separated-output archive
 # =============================================================================
 
 def save_sepformer_segments(
@@ -616,7 +687,7 @@ def save_sepformer_segments(
     segment_directory: Path,
 ) -> Path:
     """
-    Save B1 outputs in the format expected by speechfeatureextraction.py.
+    Save the separated waveforms and metadata for inspection or reuse.
 
     Output:
         segment_directory/
@@ -729,55 +800,133 @@ def save_sepformer_segments(
 
 
 # =============================================================================
-# B2: MFCC, GMM and clustering compatibility boundary
+# B2: full-recording MFCC, BIC, GMM and clustering
 # =============================================================================
 
 def run_b2(
-    segment_directory: Path,
-    feature_directory: Path,
+    enhanced_audio: np.ndarray,
+    sample_rate: int,
     speech_intervals: list[tuple[float, float]],
+    overlap_intervals: list[tuple[float, float]],
+    separation_results: list[dict],
+    feature_directory: Path,
     num_ceps: int,
-    batch_size: int,
-) -> Any:
+    batch_frames: int,
+    ubm_path: Path | None,
+    stop_after_features: bool = False,
+) -> CandidateSet | None:
     """
-    Execute Block 2.
-
-    The batched MFCC stage is connected. Replace the marked section with the
-    final public GMM/clustering function when that function is available.
+    Extract one full-recording MFCC matrix, then run BIC, GMM clustering and
+    candidate construction. Separated streams share the recording CMVN stats.
     """
-    print_stage("B2.1 BATCHED MFCC EXTRACTION")
+    if num_ceps != MFCC_NUM_CEPS:
+        raise ValueError(
+            f"the configured UBM uses {MFCC_NUM_CEPS} coefficients; "
+            f"--num-ceps must be {MFCC_NUM_CEPS}, not {num_ceps}"
+        )
+    if ubm_path is None and not stop_after_features:
+        raise ValueError(
+            "B2 GMM scoring requires a track-specific UBM; pass it with --ubm."
+        )
 
-    feature_csv = save_segment_features(
-        segment_dir=segment_directory,
-        out_dir=feature_directory,
-        vad_intervals=speech_intervals,
+    print_stage("B2.1 FULL-RECORDING MFCC EXTRACTION")
+
+    audio16 = resample_audio(
+        enhanced_audio,
+        sample_rate,
+        SAMPLE_RATE,
+    )
+    mfcc, stats = extract_recording_mfcc(
+        audio16,
         num_ceps=num_ceps,
-        batch_size=batch_size,
-        cmvn=True,
+        batch_frames=batch_frames,
     )
 
-    print(f"Feature manifest: {feature_csv}")
-
-    print_stage("B2.2 GMM SCORING AND CLUSTERING")
-
-    # TODO: Connect the final B2 batch wrapper here.
-    #
-    # Example:
-    #
-    # from b2_pipeline import run_speaker_analysis
-    #
-    # candidate_set = run_speaker_analysis(
-    #     feature_dir=feature_directory,
-    #     feature_csv=feature_csv,
-    #     vad_intervals=speech_intervals,
-    # )
-    #
-    # return candidate_set
-
-    raise NotImplementedError(
-        "\nBatched MFCC extraction completed successfully.\n"
-        "The final batch GMM/clustering wrapper is not connected yet."
+    feature_directory.mkdir(parents=True, exist_ok=True)
+    feature_path = feature_directory / "recording_mfcc.npy"
+    np.save(feature_path, mfcc)
+    mean, std = stats
+    stats_path = feature_directory / "recording_mfcc_cmvn.json"
+    stats_path.write_text(
+        json.dumps(
+            {
+                "sample_rate": SAMPLE_RATE,
+                "num_ceps": num_ceps,
+                "frame_length_ms": 20,
+                "frame_shift_ms": 10,
+                "frame_count": len(mfcc),
+                "cmvn_population": "all recording frames",
+                "mean": mean.tolist(),
+                "std": std.tolist(),
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
     )
+    print(f"Recording MFCCs: {feature_path}")
+
+    if stop_after_features:
+        return None
+
+    print_stage("B2.2 BIC SOLO-SPEECH SEGMENTATION")
+
+    seg_result = BicSegmenter().segment(
+        mfcc,
+        solo_segments(speech_intervals, overlap_intervals),
+        duration_s=len(audio16) / SAMPLE_RATE,
+    )
+    seg_result.save(feature_directory, "recording_bic")
+    for warning in seg_result.warnings:
+        print(f"warning: {warning}")
+
+    stream_set = stream_features(
+        streams_from_regions(separation_results),
+        stats,
+        num_ceps=num_ceps,
+    )
+    for warning in stream_set.warnings:
+        print(f"warning: {warning}")
+
+    mfcc_x, seg_x = extend_with_streams(mfcc, seg_result, stream_set)
+
+    print_stage("B2.3 GMM SCORING AND CLUSTERING")
+    scorer = GmmSpeakerScorer(load_ubm(ubm_path))
+    scores = scorer.score(mfcc_x, seg_x)
+    scores.save(feature_directory, "recording")
+    for warning in scores.warnings:
+        print(f"warning: {warning}")
+
+    clusters = AhcClusterer(scorer).cluster(mfcc_x, seg_x, scores)
+    clusters.save(feature_directory, "recording")
+    for warning in clusters.warnings:
+        print(f"warning: {warning}")
+
+    candidate_set = CandidateBuilder(
+        scorer,
+        stream_mode="cluster",
+    ).build(
+        clusters,
+        seg_x,
+        mfcc_x,
+        speech_intervals,
+        stream_set,
+    )
+    candidate_set.warnings = (
+        seg_result.warnings
+        + stream_set.warnings
+        + scores.warnings
+        + clusters.warnings
+        + candidate_set.warnings
+    )
+    candidate_set.settings.update(
+        {
+            "num_ceps": num_ceps,
+            "sample_rate": SAMPLE_RATE,
+            "overlap_regions": len(overlap_intervals),
+            "separated_regions": len(separation_results),
+        }
+    )
+    return candidate_set
 
 
 # =============================================================================
@@ -785,7 +934,7 @@ def run_b2(
 # =============================================================================
 
 def run_b3(
-    candidate_set: Any,
+    candidate_set: CandidateSet,
     output_directory: Path,
 ) -> list[Any]:
     """Execute Hungarian assignment, Viterbi tracking and timeline building."""
@@ -854,6 +1003,22 @@ def main() -> None:
 
     args = parse_args()
 
+    if args.num_ceps != MFCC_NUM_CEPS:
+        raise ValueError(
+            f"the GMM pipeline requires --num-ceps {MFCC_NUM_CEPS}."
+        )
+    if args.mfcc_batch_frames <= 0:
+        raise ValueError("--mfcc-batch-frames must be positive.")
+    if not 0.0 <= args.overlap_threshold <= 1.0:
+        raise ValueError("--overlap-threshold must be between 0 and 1.")
+    if args.stop_after not in {"b1", "features"}:
+        if args.ubm is None:
+            raise ValueError(
+                "The full pipeline requires a track-specific UBM; pass it with --ubm."
+            )
+        if not args.ubm.is_file():
+            raise FileNotFoundError(f"UBM file not found: {args.ubm}")
+
     (
         audio,
         sample_rate,
@@ -866,16 +1031,20 @@ def main() -> None:
         track=args.track,
     )
 
+    overlap_intervals = detect_overlap_regions(
+        audio=audio,
+        sample_rate=sample_rate,
+        speech_intervals=speech_intervals,
+        session=args.session,
+        threshold=args.overlap_threshold,
+    )
     processing_intervals = select_processing_regions(
-        intervals=speech_intervals,
+        intervals=overlap_intervals,
         max_regions=args.max_regions,
         max_region_duration=args.max_region_duration,
     )
 
-    if not processing_intervals:
-        raise ValueError(
-            "No regions were selected for SepFormer processing."
-        )
+    print(f"Detected overlap regions: {len(overlap_intervals)}")
 
     session_output_directory = (
         args.out_dir
@@ -969,26 +1138,28 @@ def main() -> None:
         return
 
     del audio
-    del b1_result["enhanced_audio"]
     gc.collect()
 
     # ---------------------------------------------------------------------
     # B2
     # ---------------------------------------------------------------------
 
-    try:
-        candidate_set = run_b2(
-            segment_directory=segment_directory,
-            feature_directory=feature_directory,
-            speech_intervals=speech_intervals,
-            num_ceps=args.num_ceps,
-            batch_size=args.mfcc_batch_size,
-        )
-    except NotImplementedError as error:
-        print(error)
+    candidate_set = run_b2(
+        enhanced_audio=b1_result["enhanced_audio"],
+        sample_rate=sample_rate,
+        speech_intervals=speech_intervals,
+        overlap_intervals=overlap_intervals,
+        separation_results=b1_result["separation_results"],
+        feature_directory=feature_directory,
+        num_ceps=args.num_ceps,
+        batch_frames=args.mfcc_batch_frames,
+        ubm_path=args.ubm,
+        stop_after_features=args.stop_after == "features",
+    )
 
+    if candidate_set is None:
         print_stage(
-            "PIPELINE STOPPED AT THE B2 COMPATIBILITY BOUNDARY"
+            "PIPELINE STOPPED AFTER BATCHED MFCC EXTRACTION"
         )
         return
 
@@ -1005,6 +1176,7 @@ def main() -> None:
         return
 
     del b1_result["separation_results"]
+    del b1_result["enhanced_audio"]
     gc.collect()
 
     # ---------------------------------------------------------------------

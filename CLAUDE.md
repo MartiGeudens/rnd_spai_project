@@ -80,7 +80,10 @@ Goal: the agreed implementation, not the lowest DER. Do not add methods outside 
 
 ```
 04_Code/
-  main.py                     Wiener-filter demo on one session/track
+  main.py                     offline batch pipeline: overlap detection, Wiener, SepFormer,
+                              full-recording MFCC -> BIC/GMM/AHC -> assignment and tracking
+  speechfeatureextraction.py  chunked full-recording MFCC/CMVN and separated-stream feature extraction
+  bic_segmentation.py         BIC segmentation of solo speech on the recording MFCC frame grid
   wiener_filter.py            VAD-controlled adaptive Wiener filter
   sepformer_separation.py     SepFormer separation of overlap regions (SpeechBrain)
   src/config.py               dataset root, output paths, tune/hold-out split
@@ -163,9 +166,18 @@ python -m venv .venv
 Run from `04_Code/`:
 
 ```bash
-../.venv/Scripts/python.exe main.py --session 20260908-1 --track R1      # Wiener demo
+../.venv/Scripts/python.exe scripts/train_overlap.py                     # if detector models are missing
+../.venv/Scripts/python.exe main.py --session 20260908-1 --track R1 --ubm <R1-UBM-path>
+../.venv/Scripts/python.exe main.py --session 20260908-1 --track R1 --stop-after features
 ../.venv/Scripts/python.exe scripts/dataset_analysis/reference.py         # rebuild reference RTTM/UEM/VAD
 ```
+
+- `main.py` requires the trained overlap model under `outputs/models/overlap/` and a track-specific
+  diagonal GMM UBM passed with `--ubm` for the full pipeline. MFCC extraction runs in frame batches;
+  its recording-level CMVN uses all frames from the Wiener-filtered recording. The same statistics
+  normalise the separated overlap streams.
+- `--stop-after features` writes the full-recording feature matrix and CMVN statistics under
+  `outputs/pipeline/<session>/<track>/b2/features/` without requiring a UBM.
 
 Pipeline (writes `outputs/systems/<name>/<track>/<session>.rttm`, scores, logs to `results/der_results.csv`):
 

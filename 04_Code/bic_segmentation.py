@@ -7,16 +7,16 @@ seconds of one person's frames. It also catches speaker changes that have no pau
 
 Inputs
 ------
-  mfcc      (T, C) array from SpeechFeatureExtractor.extract_mfcc (speechfeatureextraction.py):
-            one row per frame, CMVN-normalised, columns c0..c(C-1) (C = 12 by default).
+  mfcc      (T, C) array from extract_recording_mfcc (speechfeatureextraction.py):
+            one row per frame, CMVN-normalised, columns c0..c(C-1) (C = 20 in the
+            GMM pipeline).
             c0 is loudness, which follows the distance to the microphone rather than the voice,
             so the BIC test uses columns 1..C-1 only (FIRST_BIC_COLUMN).
   segments  solo segments as a list of (start, end) in seconds; see solo_segments().
 
-The extractor returns no frame times, so they are rebuilt here from the same frame settings:
-20 ms frames every 10 ms, cut from sample 0 without padding at the start. At 16 kHz frame i
-covers samples [i*160, i*160 + 320), so its centre is i * 10 ms + 10 ms on the clock of the signal
-that was passed to extract_mfcc (offset_s shifts this if that signal was a cut-out).
+The frame grid is 20 ms frames every 10 ms, cut from sample 0. The final frame is zero-padded
+when the recording ends before that frame does. At 16 kHz frame i covers samples
+[i*160, i*160 + 320), so its centre is i * 10 ms + 10 ms on the recording clock.
 
 Method
 ------
@@ -61,11 +61,11 @@ All times are seconds on the recording clock; frame_start/frame_end are row rang
 
 Calling it from main.py (once the pipeline order is fixed; main.py is not changed yet)
 -------------------------------------------------------------------------------------
-    from speechfeatureextraction import SpeechFeatureExtractor
+    from speechfeatureextraction import extract_recording_mfcc
     from bic_segmentation import BicSegmenter, solo_segments
 
     audio16 = ...                                                  # Wiener output resampled to 16 kHz
-    mfcc = SpeechFeatureExtractor(16000).extract_mfcc(audio16)     # whole recording: (T, 12), c0..c11
+    mfcc, stats = extract_recording_mfcc(audio16)                  # whole recording: (T, 20), c0..c19
     solo = solo_segments(validated_intervals, overlap_intervals)   # overlap_intervals=() until they exist
     result = BicSegmenter().segment(mfcc, solo, duration_s=len(audio16) / 16000)
     for w in result.warnings:
@@ -86,7 +86,7 @@ import pandas as pd
 
 # ============================================================================ settings
 
-# Frame grid: must match SpeechFeatureExtractor (its sample_rate and the defaults of frame_and_window).
+# Frame grid used by speechfeatureextraction.extract_recording_mfcc.
 SAMPLE_RATE = 16000
 FRAME_LENGTH_MS = 20
 FRAME_SHIFT_MS = 10
@@ -110,7 +110,7 @@ TOL = 1e-6               # time tolerance in s (times are on a 1 us grid)
 
 def mfcc_frame_times(n_frames: int, sample_rate: int = SAMPLE_RATE, frame_length_ms: float = FRAME_LENGTH_MS,
                      frame_shift_ms: float = FRAME_SHIFT_MS, offset_s: float = 0.0) -> np.ndarray:
-    """Centre time (s) of each MFCC frame, on the grid of SpeechFeatureExtractor.frame_and_window.
+    """Centre time (s) of each MFCC frame on the recording feature grid.
 
     The extractor cuts frame i from samples [i*step, i*step + length) of the signal it was given,
     with length and step rounded to whole samples as below. offset_s = time of that signal's first
@@ -173,8 +173,8 @@ def check_inputs(mfcc: np.ndarray, t: np.ndarray, bad: np.ndarray, segs: pd.Data
     n_nonfinite = int((~np.isfinite(mfcc)).any(axis=1).sum())
     if n_nonfinite:
         warn.append(f"{n_nonfinite} frames contain NaN or Inf (left out of every statistic)")
-    if mfcc.shape[1] != 12:
-        warn.append(f"{mfcc.shape[1]} coefficients per frame (extractor default is 12: c0..c11); "
+    if mfcc.shape[1] != 20:
+        warn.append(f"{mfcc.shape[1]} coefficients per frame (GMM pipeline expects 20: c0..c19); "
                     f"columns {first_column}..{mfcc.shape[1] - 1} are used for BIC")
     good = mfcc[~bad][:, first_column:]
     if len(good):
@@ -381,6 +381,8 @@ class SegmentationResult:
     pieces: pd.DataFrame      # runs of windows judged to be one voice
     warnings: list[str] = field(default_factory=list)
     settings: dict = field(default_factory=dict)
+    frame_times: np.ndarray | None = None
+    bad: np.ndarray | None = None
 
     def pieces_list(self) -> list[tuple[float, float, int, int]]:
         """[(start_s, end_s, frame_start, frame_end)] in time order; frame rows index the mfcc array."""
@@ -404,7 +406,7 @@ class BicSegmenter:
     def __init__(self, win_s=WIN_S, hop_s=HOP_S, min_win_s=MIN_WIN_S, lam=LAMBDA, peak_only=PEAK_ONLY,
                  min_side_frames=MIN_SIDE_FRAMES, var_floor=VAR_FLOOR, first_bic_column=FIRST_BIC_COLUMN,
                  sample_rate=SAMPLE_RATE, frame_length_ms=FRAME_LENGTH_MS, frame_shift_ms=FRAME_SHIFT_MS):
-        """All settings of the method; the frame settings must match the SpeechFeatureExtractor call."""
+        """All settings of the method; the frame settings must match MFCC extraction."""
         self.win_s = win_s
         self.hop_s = hop_s
         self.min_win_s = min_win_s
@@ -421,12 +423,12 @@ class BicSegmenter:
                 bad=None, frame_times=None, duration_s: float | None = None) -> SegmentationResult:
         """Run windows -> BIC per neighbouring pair -> decisions -> pieces for one recording.
 
-        mfcc         (T, C) output of SpeechFeatureExtractor.extract_mfcc, column 0 = c0
+        mfcc         (T, C) output of extract_recording_mfcc, column 0 = c0
         segments     solo segments [(start_s, end_s), ...] on the recording clock
-        offset_s     recording time of the first sample of the signal given to extract_mfcc
+        offset_s     recording time of the first sample of the signal given to feature extraction
         bad          optional (T,) bool: frames to leave out (clicks, clipping); NaN/Inf rows always are
         frame_times  optional (T,) frame centre times in s, used instead of the rebuilt grid
-        duration_s   optional length in s of the signal given to extract_mfcc; if given, the rebuilt
+        duration_s   optional length in s of the signal given to feature extraction; if given, the rebuilt
                      frame times are checked against it (catches a sample-rate mismatch, e.g. 48 kHz
                      audio passed to an extractor set to 16 kHz, which would stretch every time 3x)
         """
@@ -455,7 +457,7 @@ class BicSegmenter:
         warnings = check_inputs(mfcc, t, bad, segs, self.first_bic_column)
         if duration_s is not None and n and abs(t[-1] - (offset_s + duration_s)) > 0.05:
             warnings.append(f"last MFCC frame is at {t[-1]:.2f} s but the signal ends at {offset_s + duration_s:.2f} s: "
-                            f"does sample_rate={self.sample_rate} match the audio given to extract_mfcc?")
+                            f"does sample_rate={self.sample_rate} match the feature-extraction audio?")
         x = mfcc[:, self.first_bic_column:]
 
         seg_table, windows = make_windows(segs, t, bad, self.win_s, self.hop_s, self.min_win_s)
@@ -467,4 +469,13 @@ class BicSegmenter:
 
         settings = dict(vars(self), offset_s=offset_s, n_frames=n, n_columns=mfcc.shape[1],
                         frame_times_given=frame_times is not None)
-        return SegmentationResult(seg_table, windows, pairs, pieces, warnings, settings)
+        return SegmentationResult(
+            seg_table,
+            windows,
+            pairs,
+            pieces,
+            warnings,
+            settings,
+            t,
+            bad,
+        )
