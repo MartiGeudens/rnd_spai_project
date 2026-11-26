@@ -18,8 +18,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]          # 04_Code/
 DEFAULT_DATASET_ROOT = Path.home() / "OneDrive - KU Leuven" / "Gus Hoebrechts's files - Full Dataset"
 DATASET_ROOT = Path(os.environ.get("EAR1_DATASET_ROOT", DEFAULT_DATASET_ROOT))
 
-# Session folders live in one of these subfolders of the dataset root ("Train&Dev" = older layout).
-SET_FOLDERS = ("Development set", "Training set", "Train&Dev")
+# Session folders live in one of these subfolders of the dataset root ("Train&Dev" = older layout;
+# the development set folder is spelled "Development set" in some copies and "Developmentset" in others).
+SET_FOLDERS = ("Development set", "Developmentset", "Training set", "Train&Dev")
 
 TRACK_DEVICES = ("D1", "R1")        # D1 = Fixed-Array track input, R1 = Moving-Array track input
 

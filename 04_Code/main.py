@@ -2,10 +2,11 @@
 Offline batch pipeline for ESD-ON speaker diarization.
 
 Pipeline:
-    1. Load one complete D1 or R1 recording.
+    1. Load one complete D1 or R1 recording and resample it to 16 kHz.
     2. Load and validate Oracle VAD intervals.
     3. Detect overlap using the trained audio-only overlap detector.
-    4. Apply adaptive Wiener filtering to the complete recording.
+    4. Apply adaptive Wiener filtering to the complete recording
+       (gain floor --wiener-floor, default 0.3).
     5. Run SepFormer on all or a limited subset of detected overlap regions.
     6. Extract full-recording MFCCs in bounded frame batches with CMVN.
     7. Run BIC solo-speech segmentation, GMM scoring and clustering.
@@ -15,7 +16,21 @@ Pipeline:
 
 Execution model:
     This is an offline batch pipeline. Each stage finishes before the next
-    stage begins.
+    stage begins. Every stage works on the 16 kHz signal.
+
+Saved B1 results:
+    b1/ holds the detected overlap regions (overlap_regions.csv), the 16 kHz
+    Wiener output (wiener16k.wav), the separated regions
+    (separated_regions.npz) and the B1 settings (b1_settings.json).
+    --reuse-b1 loads them instead of running overlap detection, Wiener
+    filtering and SepFormer again, for example to compare B2 settings on
+    exactly the same B1 output. Reuse is refused when the saved B1 settings
+    or the Oracle VAD file differ from the current ones.
+
+B2 settings:
+    --bic-lambda, --ahc-method, --ahc-theta, --k-min, --k-max and
+    --stream-mode default to the module defaults. --variant names the output
+    folder b2/<variant>/, so results of several settings are kept side by side.
 
 Smoke testing:
     --max-regions limits only the number of detected overlap regions sent to
@@ -44,6 +59,11 @@ Examples:
             --track D1 --max-regions 2 \
             --max-region-duration 2 \
             --skip-wiener --stop-after b1
+
+    Other B2 settings on the saved B1 results of an earlier run:
+        python main.py --session 20260923-2 --track D1 --ubm ubm_512.pkl \
+            --reuse-b1 --ahc-method average --variant average \
+            --stop-after b2
 """
 
 from __future__ import annotations
@@ -51,7 +71,11 @@ from __future__ import annotations
 import argparse
 import csv
 import gc
+import hashlib
 import json
+import re
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -81,13 +105,21 @@ from speechfeatureextraction import (
     resample_audio,
 )
 
-from ahc_clustering import AhcClusterer
+from ahc_clustering import (
+    K_MAX,
+    K_MIN,
+    METHOD as AHC_METHOD,
+    THETA as AHC_THETA,
+    AhcClusterer,
+)
+from bic_segmentation import LAMBDA as BIC_LAMBDA
 from bic_segmentation import BicSegmenter, solo_segments
 from diarization import overlap as overlap_detector
 from diarization.features import frame_mask
 from gmm_speaker_scoring import GmmSpeakerScorer, load_ubm
 from overlap_assignment import assign_overlap_speakers
 from speaker_candidates import (
+    STREAM_MODE,
     CandidateSet,
     CandidateBuilder,
     extend_with_streams,
@@ -105,9 +137,28 @@ from timeline_builder import (
 # Pipeline settings
 # =============================================================================
 
+WIENER_MIN_GAIN = 0.3   # gain floor of the team's tested B1 setting; 0.1 was found to hurt
+
 SEPARATOR_MODEL = "speechbrain/sepformer-whamr16k"
 SEPARATOR_OUTPUT_RATE = 16_000
 SEPARATOR_CONTEXT_SECONDS = 0.5
+
+# Saved B1 results (see the module docstring).
+B1_SETTINGS_FILE = "b1_settings.json"
+B1_REGIONS_FILE = "overlap_regions.csv"
+B1_WIENER_FILE = "wiener16k.wav"
+B1_SEPARATED_FILE = "separated_regions.npz"
+B1_REUSE_KEYS = (
+    "vad_sha1",
+    "sample_rate",
+    "skip_wiener",
+    "wiener_floor",
+    "overlap_threshold",
+    "separator_model",
+    "separator_context",
+    "max_regions",
+    "max_region_duration",
+)
 
 MFCC_NUM_CEPS = 20
 MFCC_BATCH_FRAMES = DEFAULT_FRAME_BATCH_SIZE
@@ -219,9 +270,83 @@ def parse_args() -> argparse.Namespace:
     )
 
     parser.add_argument(
+        "--wiener-floor",
+        type=float,
+        default=WIENER_MIN_GAIN,
+        help=(
+            "Minimum Wiener gain (gain floor) in [0, 1]; higher is milder. "
+            f"Default: {WIENER_MIN_GAIN}."
+        ),
+    )
+
+    parser.add_argument(
         "--save-wiener",
         action="store_true",
-        help="Save the complete Wiener-filtered WAV.",
+        help=(
+            "Kept for compatibility: the 16 kHz Wiener output is now "
+            f"always saved as b1/{B1_WIENER_FILE}."
+        ),
+    )
+
+    parser.add_argument(
+        "--reuse-b1",
+        action="store_true",
+        help=(
+            "Load the saved B1 results (overlap regions, Wiener output, "
+            "separated regions) instead of computing them again."
+        ),
+    )
+
+    parser.add_argument(
+        "--variant",
+        default="default",
+        help="Name of the B2 output folder b2/<variant>/ (letters, digits, _ . -).",
+    )
+
+    parser.add_argument(
+        "--bic-lambda",
+        type=float,
+        default=BIC_LAMBDA,
+        help=f"BIC penalty weight. Default: {BIC_LAMBDA}.",
+    )
+
+    parser.add_argument(
+        "--ahc-method",
+        choices=["readapt", "average"],
+        default=AHC_METHOD,
+        help=f"Clustering method. Default: {AHC_METHOD}.",
+    )
+
+    parser.add_argument(
+        "--ahc-theta",
+        type=float,
+        default=AHC_THETA,
+        help=f"Clustering stop threshold on the merge score (CLR). Default: {AHC_THETA}.",
+    )
+
+    parser.add_argument(
+        "--k-min",
+        type=int,
+        default=K_MIN,
+        help=f"Fewest speakers the clustering may return. Default: {K_MIN}.",
+    )
+
+    parser.add_argument(
+        "--k-max",
+        type=int,
+        default=K_MAX,
+        help=f"Most speakers the clustering may return. Default: {K_MAX}.",
+    )
+
+    parser.add_argument(
+        "--stream-mode",
+        choices=["cluster", "score"],
+        default=STREAM_MODE,
+        help=(
+            "cluster: separated streams join the GMM scoring and clustering; "
+            "score: they are only scored against the final speaker models. "
+            f"Default: {STREAM_MODE}."
+        ),
     )
 
     parser.add_argument(
@@ -238,7 +363,7 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=None,
         help=(
-            "Send only the first N Oracle speech regions to SepFormer. "
+            "Send only the first N detected overlap regions to SepFormer. "
             "The complete Oracle VAD is still used by the Wiener filter."
         ),
     )
@@ -405,18 +530,12 @@ def detect_overlap_regions(
     return overlap_detector.mask_to_regions(mask)
 
 
-def load_session_input(
+def session_paths(
     data_root: Path,
     session: str,
     track: str,
-) -> tuple[
-    np.ndarray,
-    int,
-    list[tuple[float, float]],
-    Path,
-    Path,
-]:
-    """Load one recording and its corresponding Oracle VAD."""
+) -> tuple[Path, Path]:
+    """Audio file and Oracle VAD TextGrid of one recording."""
 
     folder = session_dir(
         data_root,
@@ -431,6 +550,33 @@ def load_session_input(
     vad_path = (
         find_file(folder, track, ".TextGrid")
         or folder / f"{track}.TextGrid"
+    )
+
+    return audio_path, vad_path
+
+
+def load_session_input(
+    data_root: Path,
+    session: str,
+    track: str,
+) -> tuple[
+    np.ndarray,
+    int,
+    list[tuple[float, float]],
+    Path,
+    Path,
+    int,
+]:
+    """Load one recording at 16 kHz and its corresponding Oracle VAD.
+
+    Returns the 16 kHz audio, its sample rate, the Oracle VAD, both file
+    paths and the sample rate of the original file.
+    """
+
+    audio_path, vad_path = session_paths(
+        data_root,
+        session,
+        track,
     )
 
     if not audio_path.is_file():
@@ -457,6 +603,15 @@ def load_session_input(
     if audio.size == 0:
         raise ValueError("The input recording is empty.")
 
+    # Every stage works at 16 kHz: resample once here (48 kHz -> 16 kHz).
+    original_sample_rate = int(sample_rate)
+    audio = resample_audio(
+        audio,
+        original_sample_rate,
+        SAMPLE_RATE,
+    )
+    sample_rate = SAMPLE_RATE
+
     recording_duration = audio.size / sample_rate
 
     vad_intervals = load_oracle_vad(
@@ -470,6 +625,7 @@ def load_session_input(
         vad_intervals,
         audio_path,
         vad_path,
+        original_sample_rate,
     )
 
 
@@ -482,6 +638,7 @@ def print_pipeline_summary(
     audio: np.ndarray,
     speech_intervals: list[tuple[float, float]],
     processing_intervals: list[tuple[float, float]],
+    original_sample_rate: int | None = None,
 ) -> None:
     """Print an input and smoke-test summary."""
 
@@ -503,7 +660,11 @@ def print_pipeline_summary(
     print(f"Track:                  {track}")
     print(f"Audio:                  {audio_path}")
     print(f"Oracle VAD:             {vad_path}")
-    print(f"Sample rate:            {sample_rate} Hz")
+    if original_sample_rate is not None and original_sample_rate != sample_rate:
+        print(f"Sample rate:            {original_sample_rate} Hz "
+              f"(processed at {sample_rate} Hz)")
+    else:
+        print(f"Sample rate:            {sample_rate} Hz")
     print(f"Recording duration:     {recording_duration:.2f} s")
     print(f"Oracle speech regions:  {len(speech_intervals)}")
     print(f"Oracle speech duration: {speech_duration:.2f} s")
@@ -577,6 +738,7 @@ def run_b1(
     separator_device: str | None,
     separator_context: float,
     skip_wiener: bool = False,
+    wiener_floor: float = WIENER_MIN_GAIN,
 ) -> dict[str, Any]:
     """
     Execute Block 1 as an offline batch.
@@ -584,7 +746,10 @@ def run_b1(
     The full Oracle VAD is always used by the Wiener filter. A smaller subset
     may be supplied to SepFormer for smoke testing.
     """
+    timings: dict[str, float] = {}
+
     print_stage("B1.1 ADAPTIVE WIENER FILTER")
+    start = time.perf_counter()
 
     if skip_wiener:
         print("Wiener filtering skipped for this smoke test.")
@@ -596,11 +761,15 @@ def run_b1(
 
         wiener_debug = None
     else:
+        print(f"Gain floor: {wiener_floor}")
         enhanced_audio, wiener_debug = adaptive_wiener_filter(
             audio=audio,
             sample_rate=sample_rate,
             speech_intervals=full_speech_intervals,
+            minimum_gain=wiener_floor,
         )
+        # float32, as saved in b1/: a later --reuse-b1 run then sees identical samples.
+        enhanced_audio = np.asarray(enhanced_audio, dtype=np.float32)
 
         if enhanced_audio.shape != audio.shape:
             raise RuntimeError(
@@ -621,13 +790,17 @@ def run_b1(
             f"{int((~wiener_debug.speech_mask).sum())}"
         )
 
+    timings["wiener_s"] = round(time.perf_counter() - start, 2)
+
     print_stage("B1.2 SEPFORMER SEPARATION")
+    start = time.perf_counter()
 
     print(f"Model:   {separator_model}")
     print(f"Regions: {len(separation_intervals)}")
 
     if not separation_intervals:
         print("No overlap regions detected; SepFormer is not needed.")
+        timings["sepformer_s"] = 0.0
         return {
             "enhanced_audio": enhanced_audio,
             "wiener_debug": wiener_debug,
@@ -635,6 +808,7 @@ def run_b1(
             "separation_intervals": separation_intervals,
             "separation_results": [],
             "separator_sample_rate": SEPARATOR_OUTPUT_RATE,
+            "timings": timings,
         }
 
     separator = SepformerSeparator(
@@ -668,6 +842,9 @@ def run_b1(
     print(f"Separated regions: {len(separation_results)}")
     print(f"Separated streams: {number_of_streams}")
 
+    timings["sepformer_s"] = round(time.perf_counter() - start, 2)
+    print(f"SepFormer time:    {timings['sepformer_s']:.1f} s")
+
     return {
         "enhanced_audio": enhanced_audio,
         "wiener_debug": wiener_debug,
@@ -675,6 +852,7 @@ def run_b1(
         "separation_intervals": separation_intervals,
         "separation_results": separation_results,
         "separator_sample_rate": SEPARATOR_OUTPUT_RATE,
+        "timings": timings,
     }
 
 
@@ -800,6 +978,199 @@ def save_sepformer_segments(
 
 
 # =============================================================================
+# B1 results on disk (--reuse-b1)
+# =============================================================================
+
+def file_sha1(path: Path) -> str:
+    """SHA-1 of a file: identifies the exact Oracle VAD file a B1 result belongs to."""
+
+    return hashlib.sha1(Path(path).read_bytes()).hexdigest()
+
+
+def save_b1_results(
+    b1_directory: Path,
+    settings: dict[str, Any],
+    overlap_intervals: list[tuple[float, float]],
+    b1_result: dict[str, Any],
+) -> Path:
+    """
+    Save everything B2 needs from B1, so B2 can run again without B1.
+
+    Output:
+        b1_directory/
+            overlap_regions.csv      all detected overlap regions (start, end)
+            wiener16k.wav            16 kHz Wiener output, float32
+            separated_regions.npz    start, end, lengths, fs and the sources of
+                                     every separated region, concatenated
+            b1_settings.json         settings, counts and timings; written last,
+                                     so it marks a complete set of files
+    """
+    b1_directory.mkdir(parents=True, exist_ok=True)
+
+    with (b1_directory / B1_REGIONS_FILE).open(
+        "w",
+        encoding="utf-8",
+        newline="",
+    ) as output_file:
+        writer = csv.writer(output_file)
+        writer.writerow(["start", "end"])
+        # repr() keeps the exact float values, so a reused run sees the same regions.
+        writer.writerows(
+            (repr(float(start_time)), repr(float(end_time)))
+            for start_time, end_time in overlap_intervals
+        )
+
+    sf.write(
+        b1_directory / B1_WIENER_FILE,
+        np.asarray(b1_result["enhanced_audio"], dtype=np.float32),
+        SAMPLE_RATE,
+        subtype="FLOAT",
+    )
+
+    regions = b1_result["separation_results"]
+    source_arrays = [
+        np.asarray(region["sources"], dtype=np.float32)
+        for region in regions
+    ]
+    source_counts = {array.shape[0] for array in source_arrays}
+    if len(source_counts) > 1:
+        raise RuntimeError(
+            f"Separated regions have different numbers of sources: {sorted(source_counts)}"
+        )
+
+    np.savez(
+        b1_directory / B1_SEPARATED_FILE,
+        start=np.array([float(region["start"]) for region in regions], dtype=np.float64),
+        end=np.array([float(region["end"]) for region in regions], dtype=np.float64),
+        lengths=np.array([array.shape[1] for array in source_arrays], dtype=np.int64),
+        fs=np.int64(SEPARATOR_OUTPUT_RATE),
+        sources=(
+            np.concatenate(source_arrays, axis=1)
+            if source_arrays
+            else np.zeros((0, 0), dtype=np.float32)
+        ),
+    )
+
+    info = dict(
+        settings,
+        n_overlap_regions=len(overlap_intervals),
+        overlap_seconds=round(
+            sum(end_time - start_time for start_time, end_time in overlap_intervals),
+            3,
+        ),
+        n_separated_regions=len(regions),
+        n_sources=(source_arrays[0].shape[0] if source_arrays else 0),
+        timings_s=b1_result.get("timings", {}),
+        created=datetime.now().isoformat(timespec="seconds"),
+    )
+
+    settings_path = b1_directory / B1_SETTINGS_FILE
+    settings_path.write_text(
+        json.dumps(info, indent=2),
+        encoding="utf-8",
+    )
+
+    print(f"B1 results saved: {b1_directory}")
+    return settings_path
+
+
+def load_b1_results(
+    b1_directory: Path,
+    expected: dict[str, Any],
+) -> tuple[dict[str, Any], list[tuple[float, float]], dict[str, Any]]:
+    """
+    Load the files written by save_b1_results().
+
+    Returns (saved settings, overlap regions, B1 result dictionary with the
+    same keys run_b1() returns). Refuses files made with other settings.
+    """
+    settings_path = b1_directory / B1_SETTINGS_FILE
+
+    if not settings_path.is_file():
+        raise FileNotFoundError(
+            f"No saved B1 results in {b1_directory}; "
+            "run once without --reuse-b1 first."
+        )
+
+    saved = json.loads(settings_path.read_text(encoding="utf-8"))
+
+    differences = [
+        f"{key}: saved {saved.get(key)!r}, requested {expected.get(key)!r}"
+        for key in B1_REUSE_KEYS
+        if saved.get(key) != expected.get(key)
+    ]
+
+    if differences:
+        raise ValueError(
+            "The saved B1 results were made with other settings or another "
+            "Oracle VAD file; run without --reuse-b1 to recompute them.\n  "
+            + "\n  ".join(differences)
+        )
+
+    with (b1_directory / B1_REGIONS_FILE).open(
+        encoding="utf-8",
+        newline="",
+    ) as input_file:
+        overlap_intervals = [
+            (float(row["start"]), float(row["end"]))
+            for row in csv.DictReader(input_file)
+        ]
+
+    enhanced_audio, wiener_rate = sf.read(
+        b1_directory / B1_WIENER_FILE,
+        dtype="float32",
+        always_2d=False,
+    )
+
+    if wiener_rate != SAMPLE_RATE:
+        raise RuntimeError(
+            f"{B1_WIENER_FILE} is at {wiener_rate} Hz, expected {SAMPLE_RATE} Hz."
+        )
+
+    with np.load(b1_directory / B1_SEPARATED_FILE, allow_pickle=False) as data:
+        starts = data["start"]
+        ends = data["end"]
+        lengths = data["lengths"]
+        sources = data["sources"]
+        fs = int(data["fs"])
+
+    offsets = np.concatenate([[0], np.cumsum(lengths)])
+    separation_results = [
+        {
+            "start": float(starts[index]),
+            "end": float(ends[index]),
+            "fs": fs,
+            "sources": sources[:, offsets[index]:offsets[index + 1]],
+        }
+        for index in range(len(starts))
+    ]
+
+    validate_separation_results(separation_results)
+
+    if len(overlap_intervals) != saved.get("n_overlap_regions"):
+        raise RuntimeError(f"{B1_REGIONS_FILE} does not match {B1_SETTINGS_FILE}.")
+
+    b1_result = {
+        "enhanced_audio": enhanced_audio,
+        "wiener_debug": None,
+        "speech_intervals": None,          # filled in by the caller
+        "separation_intervals": [
+            (region["start"], region["end"])
+            for region in separation_results
+        ],
+        "separation_results": separation_results,
+        "separator_sample_rate": fs,
+        "timings": {},
+    }
+
+    print(f"Overlap regions:   {len(overlap_intervals)}")
+    print(f"Separated regions: {len(separation_results)}")
+    print(f"Saved on:          {saved.get('created')}")
+
+    return saved, overlap_intervals, b1_result
+
+
+# =============================================================================
 # B2: full-recording MFCC, BIC, GMM and clustering
 # =============================================================================
 
@@ -814,11 +1185,32 @@ def run_b2(
     batch_frames: int,
     ubm_path: Path | None,
     stop_after_features: bool = False,
+    variant_directory: Path | None = None,
+    bic_lambda: float = BIC_LAMBDA,
+    ahc_method: str = AHC_METHOD,
+    ahc_theta: float = AHC_THETA,
+    k_min: int = K_MIN,
+    k_max: int = K_MAX,
+    stream_mode: str = STREAM_MODE,
 ) -> CandidateSet | None:
     """
     Extract one full-recording MFCC matrix, then run BIC, GMM clustering and
     candidate construction. Separated streams share the recording CMVN stats.
+
+    The MFCC matrix goes to feature_directory; the BIC, GMM and clustering
+    files of these settings go to variant_directory (default: the same folder).
+
+    stream_mode "cluster": the streams join the GMM scoring and clustering.
+    stream_mode "score":   the clustering uses solo speech only; the streams
+                           are scored against the final speaker models.
     """
+    if variant_directory is None:
+        variant_directory = feature_directory
+    if stream_mode not in ("cluster", "score"):
+        raise ValueError(f"stream_mode must be 'cluster' or 'score', not {stream_mode!r}")
+    timings: dict[str, float] = {}
+    start = time.perf_counter()
+
     if num_ceps != MFCC_NUM_CEPS:
         raise ValueError(
             f"the configured UBM uses {MFCC_NUM_CEPS} coefficients; "
@@ -864,18 +1256,22 @@ def run_b2(
         encoding="utf-8",
     )
     print(f"Recording MFCCs: {feature_path}")
+    timings["mfcc_s"] = round(time.perf_counter() - start, 2)
 
     if stop_after_features:
         return None
 
     print_stage("B2.2 BIC SOLO-SPEECH SEGMENTATION")
+    start = time.perf_counter()
+    variant_directory.mkdir(parents=True, exist_ok=True)
 
-    seg_result = BicSegmenter().segment(
+    print(f"BIC lambda: {bic_lambda}")
+    seg_result = BicSegmenter(lam=bic_lambda).segment(
         mfcc,
         solo_segments(speech_intervals, overlap_intervals),
         duration_s=len(audio16) / SAMPLE_RATE,
     )
-    seg_result.save(feature_directory, "recording_bic")
+    seg_result.save(variant_directory, "recording_bic")
     for warning in seg_result.warnings:
         print(f"warning: {warning}")
 
@@ -886,24 +1282,41 @@ def run_b2(
     )
     for warning in stream_set.warnings:
         print(f"warning: {warning}")
+    timings["bic_s"] = round(time.perf_counter() - start, 2)
 
-    mfcc_x, seg_x = extend_with_streams(mfcc, seg_result, stream_set)
+    if stream_mode == "cluster":
+        mfcc_x, seg_x = extend_with_streams(mfcc, seg_result, stream_set)
+    else:
+        mfcc_x, seg_x = mfcc, seg_result
 
     print_stage("B2.3 GMM SCORING AND CLUSTERING")
+    start = time.perf_counter()
+    print(f"Clustering: {ahc_method}, theta {ahc_theta}, K {k_min}..{k_max}; streams: {stream_mode}")
     scorer = GmmSpeakerScorer(load_ubm(ubm_path))
     scores = scorer.score(mfcc_x, seg_x)
-    scores.save(feature_directory, "recording")
+    scores.save(variant_directory, "recording")
     for warning in scores.warnings:
         print(f"warning: {warning}")
+    timings["gmm_s"] = round(time.perf_counter() - start, 2)
 
-    clusters = AhcClusterer(scorer).cluster(mfcc_x, seg_x, scores)
-    clusters.save(feature_directory, "recording")
+    start = time.perf_counter()
+    clusters = AhcClusterer(
+        scorer,
+        method=ahc_method,
+        theta=ahc_theta,
+        k_min=k_min,
+        k_max=k_max,
+    ).cluster(mfcc_x, seg_x, scores)
+    clusters.save(variant_directory, "recording")
     for warning in clusters.warnings:
         print(f"warning: {warning}")
+    print(f"Speakers found: {clusters.k}")
+    timings["clustering_s"] = round(time.perf_counter() - start, 2)
 
+    start = time.perf_counter()
     candidate_set = CandidateBuilder(
         scorer,
-        stream_mode="cluster",
+        stream_mode=stream_mode,
     ).build(
         clusters,
         seg_x,
@@ -911,6 +1324,10 @@ def run_b2(
         speech_intervals,
         stream_set,
     )
+    for warning in candidate_set.warnings:
+        print(f"warning: {warning}")
+    timings["candidates_s"] = round(time.perf_counter() - start, 2)
+
     candidate_set.warnings = (
         seg_result.warnings
         + stream_set.warnings
@@ -924,6 +1341,12 @@ def run_b2(
             "sample_rate": SAMPLE_RATE,
             "overlap_regions": len(overlap_intervals),
             "separated_regions": len(separation_results),
+            "bic_lambda": bic_lambda,
+            "ahc_method": ahc_method,
+            "ahc_theta": ahc_theta,
+            "k_min": k_min,
+            "k_max": k_max,
+            "timings_s": timings,
         }
     )
     return candidate_set
@@ -1011,6 +1434,12 @@ def main() -> None:
         raise ValueError("--mfcc-batch-frames must be positive.")
     if not 0.0 <= args.overlap_threshold <= 1.0:
         raise ValueError("--overlap-threshold must be between 0 and 1.")
+    if not 0.0 <= args.wiener_floor <= 1.0:
+        raise ValueError("--wiener-floor must be between 0 and 1.")
+    if args.k_min < 1 or args.k_max < args.k_min:
+        raise ValueError("--k-min must be at least 1 and --k-max at least --k-min.")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", args.variant):
+        raise ValueError("--variant may contain only letters, digits, '_', '.' and '-'.")
     if args.stop_after not in {"b1", "features"}:
         if args.ubm is None:
             raise ValueError(
@@ -1018,33 +1447,6 @@ def main() -> None:
             )
         if not args.ubm.is_file():
             raise FileNotFoundError(f"UBM file not found: {args.ubm}")
-
-    (
-        audio,
-        sample_rate,
-        speech_intervals,
-        audio_path,
-        vad_path,
-    ) = load_session_input(
-        data_root=args.data_root,
-        session=args.session,
-        track=args.track,
-    )
-
-    overlap_intervals = detect_overlap_regions(
-        audio=audio,
-        sample_rate=sample_rate,
-        speech_intervals=speech_intervals,
-        session=args.session,
-        threshold=args.overlap_threshold,
-    )
-    processing_intervals = select_processing_regions(
-        intervals=overlap_intervals,
-        max_regions=args.max_regions,
-        max_region_duration=args.max_region_duration,
-    )
-
-    print(f"Detected overlap regions: {len(overlap_intervals)}")
 
     session_output_directory = (
         args.out_dir
@@ -1072,6 +1474,11 @@ def main() -> None:
         / "features"
     )
 
+    variant_directory = (
+        b2_directory
+        / args.variant
+    )
+
     b3_directory = (
         session_output_directory
         / "b3"
@@ -1079,7 +1486,6 @@ def main() -> None:
 
     for directory in (
         b1_directory,
-        segment_directory,
         feature_directory,
         b3_directory,
     ):
@@ -1088,57 +1494,137 @@ def main() -> None:
             exist_ok=True,
         )
 
-    print_pipeline_summary(
-        session=args.session,
-        track=args.track,
-        audio_path=audio_path,
-        vad_path=vad_path,
-        sample_rate=sample_rate,
-        audio=audio,
-        speech_intervals=speech_intervals,
-        processing_intervals=processing_intervals,
+    audio_path, vad_path = session_paths(
+        args.data_root,
+        args.session,
+        args.track,
     )
+
+    if not vad_path.is_file():
+        raise FileNotFoundError(
+            f"Oracle VAD TextGrid not found:\n{vad_path}"
+        )
+
+    # Settings a saved B1 result must match before --reuse-b1 may use it.
+    b1_settings = {
+        "session": args.session,
+        "track": args.track,
+        "audio_file": audio_path.name,
+        "vad_file": vad_path.name,
+        "vad_sha1": file_sha1(vad_path),
+        "sample_rate": SAMPLE_RATE,
+        "skip_wiener": args.skip_wiener,
+        "wiener_floor": None if args.skip_wiener else args.wiener_floor,
+        "overlap_threshold": args.overlap_threshold,
+        "separator_model": args.model,
+        "separator_context": args.separator_context,
+        "max_regions": args.max_regions,
+        "max_region_duration": args.max_region_duration,
+    }
 
     # ---------------------------------------------------------------------
     # B1
     # ---------------------------------------------------------------------
 
-    b1_result = run_b1(
-        audio=audio,
-        sample_rate=sample_rate,
-        full_speech_intervals=speech_intervals,
-        separation_intervals=processing_intervals,
-        separator_model=args.model,
-        separator_device=args.device,
-        separator_context=args.separator_context,
-        skip_wiener=args.skip_wiener,
-    )
+    if args.reuse_b1:
+        print_stage("B1 RESULTS REUSED")
 
-    if args.save_wiener and not args.skip_wiener:
-        wiener_path = (
-            b1_directory
-            / f"{args.session}_{args.track}_wiener.wav"
+        b1_saved, overlap_intervals, b1_result = load_b1_results(
+            b1_directory,
+            b1_settings,
         )
 
-        sf.write(
-            wiener_path,
-            b1_result["enhanced_audio"],
+        sample_rate = SAMPLE_RATE
+        speech_intervals = load_oracle_vad(
+            textgrid_path=vad_path,
+            recording_duration=len(b1_result["enhanced_audio"]) / SAMPLE_RATE,
+        )
+        b1_result["speech_intervals"] = speech_intervals
+        b1_timings = b1_saved.get("timings_s", {})
+    else:
+        start = time.perf_counter()
+
+        (
+            audio,
             sample_rate,
+            speech_intervals,
+            audio_path,
+            vad_path,
+            original_sample_rate,
+        ) = load_session_input(
+            data_root=args.data_root,
+            session=args.session,
+            track=args.track,
         )
 
-        print(f"Wiener WAV: {wiener_path}")
+        load_seconds = round(time.perf_counter() - start, 2)
+        start = time.perf_counter()
 
-    save_sepformer_segments(
-        separation_results=b1_result["separation_results"],
-        segment_directory=segment_directory,
-    )
+        overlap_intervals = detect_overlap_regions(
+            audio=audio,
+            sample_rate=sample_rate,
+            speech_intervals=speech_intervals,
+            session=args.session,
+            threshold=args.overlap_threshold,
+        )
+        processing_intervals = select_processing_regions(
+            intervals=overlap_intervals,
+            max_regions=args.max_regions,
+            max_region_duration=args.max_region_duration,
+        )
+
+        overlap_seconds = round(time.perf_counter() - start, 2)
+        print(f"Detected overlap regions: {len(overlap_intervals)}")
+
+        print_pipeline_summary(
+            session=args.session,
+            track=args.track,
+            audio_path=audio_path,
+            vad_path=vad_path,
+            sample_rate=sample_rate,
+            audio=audio,
+            speech_intervals=speech_intervals,
+            processing_intervals=processing_intervals,
+            original_sample_rate=original_sample_rate,
+        )
+
+        b1_result = run_b1(
+            audio=audio,
+            sample_rate=sample_rate,
+            full_speech_intervals=speech_intervals,
+            separation_intervals=processing_intervals,
+            separator_model=args.model,
+            separator_device=args.device,
+            separator_context=args.separator_context,
+            skip_wiener=args.skip_wiener,
+            wiener_floor=args.wiener_floor,
+        )
+
+        b1_result["timings"] = {
+            "load_s": load_seconds,
+            "overlap_detection_s": overlap_seconds,
+            **b1_result["timings"],
+        }
+        b1_timings = b1_result["timings"]
+
+        save_b1_results(
+            b1_directory,
+            b1_settings,
+            overlap_intervals,
+            b1_result,
+        )
+
+        save_sepformer_segments(
+            separation_results=b1_result["separation_results"],
+            segment_directory=segment_directory,
+        )
+
+        del audio
+        gc.collect()
 
     if args.stop_after == "b1":
         print_stage("PIPELINE STOPPED AFTER B1")
         return
-
-    del audio
-    gc.collect()
 
     # ---------------------------------------------------------------------
     # B2
@@ -1155,6 +1641,13 @@ def main() -> None:
         batch_frames=args.mfcc_batch_frames,
         ubm_path=args.ubm,
         stop_after_features=args.stop_after == "features",
+        variant_directory=variant_directory,
+        bic_lambda=args.bic_lambda,
+        ahc_method=args.ahc_method,
+        ahc_theta=args.ahc_theta,
+        k_min=args.k_min,
+        k_max=args.k_max,
+        stream_mode=args.stream_mode,
     )
 
     if candidate_set is None:
@@ -1163,13 +1656,22 @@ def main() -> None:
         )
         return
 
-    for warning in candidate_set.warnings:
-        print(f"warning: {warning}")
+    # Each stage printed its warnings already; all of them are also saved
+    # in the candidates settings file.
+    candidate_set.settings.update(
+        {
+            "variant": args.variant,
+            "ubm": args.ubm.name,
+            "b1_reused": args.reuse_b1,
+            "b1_timings_s": b1_timings,
+        }
+    )
 
     candidate_set.save(
-        out_dir=b2_directory,
+        out_dir=variant_directory,
         stem=f"{args.session}_{args.track}",
     )
+    print(f"Candidates:        {variant_directory}")
 
     if args.stop_after == "b2":
         print_stage("PIPELINE STOPPED AFTER B2")
