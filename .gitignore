@@ -60,6 +60,7 @@ Thumbs.db
 
 .venv/
 .venv311/
+.venv
 
 # Local VS Code settings
 .vscode/
@@ -74,6 +75,7 @@ __pycache__/
 # Virtual environments
 .venv/
 .venv311/
+.venv314/
 
 # Large local datasets
 04_Code/data/
@@ -97,3 +99,7 @@ __pycache__/
 
 # Explanation and planning documents written with Claude (local only)
 03_Literature/Claude/
+
+
+04_Code/models/*
+04_Code/outputs/

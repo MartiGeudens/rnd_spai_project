@@ -1387,7 +1387,7 @@ def run_b3(
         temperature=VITERBI_TEMPERATURE,
         use_hungarian_hint=True,
         hungarian_hint_strength=VITERBI_HINT_STRENGTH,
-        preserve_overlap_assignments=True,
+        
     )
 
     print(f"Tracked candidates: {len(tracked)}")

@@ -1,0 +1,28 @@
+The purpose of this file is to create a clear picture of the file order and which files are used.
+
+Start:
+
+
+analysis_utils.py -->  Load audio, TextGrid and Oracle VAD intervals
+
+overlap.py
+
+wiener_filter.py
+
+sepformer_separation.py
+
+speechfeatureextraction.py
+
+bic_segmentation.py
+
+gmm_speaker_scoring.py
+
+ahc_clustering.py
+
+speaker_candidates.py
+
+overlap_assignment.py
+
+speaker_tracking.py
+
+timeline_builder.py
