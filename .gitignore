@@ -78,8 +78,6 @@ __pycache__/
 # Large local datasets
 04_Code/data/
 
-# Generated outputs
-04_Code/outputs/
 
 # Large media files
 *.wav

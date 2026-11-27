@@ -1,0 +1,28 @@
+{
+  "config": {
+    "n_mfcc": 20,
+    "drop_c0": true,
+    "deltas": true,
+    "win_s": 1.5,
+    "hop_s": 0.75,
+    "threshold": 0.9,
+    "linkage": "average",
+    "max_speakers": 1,
+    "min_cluster_frac": 0.02,
+    "reseg": false,
+    "gmm_components": 16,
+    "switch_penalty": 50.0,
+    "reseg_iters": 3,
+    "smooth_frames": 0
+  },
+  "sessions": [
+    "20260923-1",
+    "20260923-5",
+    "20260924-2"
+  ],
+  "tracks": [
+    "D1",
+    "R1"
+  ],
+  "max_minutes": null
+}
