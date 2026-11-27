@@ -35,8 +35,6 @@ Thumbs.db
 data/
 datasets/
 
-# Generated outputs
-outputs/
 
 # Audio and video
 *.wav
