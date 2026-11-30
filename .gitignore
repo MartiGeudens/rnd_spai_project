@@ -99,7 +99,3 @@ __pycache__/
 
 # Explanation and planning documents written with Claude (local only)
 03_Literature/Claude/
-
-
-04_Code/models/*
-04_Code/outputs/
