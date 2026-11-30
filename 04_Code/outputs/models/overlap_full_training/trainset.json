@@ -1,0 +1,1464 @@
+{
+ "model": "trainset.joblib",
+ "trained_at": "2026-11-30T10:10:15",
+ "subsample": 4,
+ "frames": 2996601,
+ "overlap_share_of_frames": 0.2299408563235479,
+ "n_iter": 1000,
+ "feature_minutes": 1.37,
+ "fit_minutes": 4.29,
+ "lag_range_s": [
+  -0.25,
+  0.05
+ ],
+ "max_median_interval_s": 4.5,
+ "iteration_selection": {
+  "max_iter": 1000,
+  "step": 25,
+  "val_sessions": [
+   "20260909-2",
+   "20260910-5",
+   "20260911-2",
+   "20260914-6",
+   "20260915-2",
+   "20260918-11"
+  ],
+  "chosen": 1000,
+  "curve": [
+   {
+    "iterations": 25,
+    "val_ap": 0.4954110297523161,
+    "val_log_loss": 0.4987037677379373
+   },
+   {
+    "iterations": 50,
+    "val_ap": 0.5173268571132488,
+    "val_log_loss": 0.48833075260255765
+   },
+   {
+    "iterations": 75,
+    "val_ap": 0.5292156048740492,
+    "val_log_loss": 0.4822776254354043
+   },
+   {
+    "iterations": 100,
+    "val_ap": 0.5366590165670401,
+    "val_log_loss": 0.4785172175657703
+   },
+   {
+    "iterations": 125,
+    "val_ap": 0.5422559103730094,
+    "val_log_loss": 0.47556464984459784
+   },
+   {
+    "iterations": 150,
+    "val_ap": 0.5461399593615017,
+    "val_log_loss": 0.4734219206646018
+   },
+   {
+    "iterations": 175,
+    "val_ap": 0.5496825007108005,
+    "val_log_loss": 0.4715380384409277
+   },
+   {
+    "iterations": 200,
+    "val_ap": 0.5520997259225325,
+    "val_log_loss": 0.4701595590197348
+   },
+   {
+    "iterations": 225,
+    "val_ap": 0.5541888699974846,
+    "val_log_loss": 0.4689711681590662
+   },
+   {
+    "iterations": 250,
+    "val_ap": 0.5554760044561261,
+    "val_log_loss": 0.46824076538840503
+   },
+   {
+    "iterations": 275,
+    "val_ap": 0.5565746875130968,
+    "val_log_loss": 0.46761986069980693
+   },
+   {
+    "iterations": 300,
+    "val_ap": 0.557044924490818,
+    "val_log_loss": 0.46728636877895524
+   },
+   {
+    "iterations": 325,
+    "val_ap": 0.5577710067713797,
+    "val_log_loss": 0.466777810121856
+   },
+   {
+    "iterations": 350,
+    "val_ap": 0.5585103075211769,
+    "val_log_loss": 0.466480220469144
+   },
+   {
+    "iterations": 375,
+    "val_ap": 0.5593097364110903,
+    "val_log_loss": 0.46604075559186786
+   },
+   {
+    "iterations": 400,
+    "val_ap": 0.5596084450057212,
+    "val_log_loss": 0.4659035418800589
+   },
+   {
+    "iterations": 425,
+    "val_ap": 0.5601529630685695,
+    "val_log_loss": 0.46555042283793224
+   },
+   {
+    "iterations": 450,
+    "val_ap": 0.560709379070796,
+    "val_log_loss": 0.46527436426311725
+   },
+   {
+    "iterations": 475,
+    "val_ap": 0.5610581521006693,
+    "val_log_loss": 0.4650703696871477
+   },
+   {
+    "iterations": 500,
+    "val_ap": 0.5616879889619706,
+    "val_log_loss": 0.46470384485417193
+   },
+   {
+    "iterations": 525,
+    "val_ap": 0.5619586834020209,
+    "val_log_loss": 0.4645372381941166
+   },
+   {
+    "iterations": 550,
+    "val_ap": 0.5621518279422069,
+    "val_log_loss": 0.4643550730192064
+   },
+   {
+    "iterations": 575,
+    "val_ap": 0.5625229653383412,
+    "val_log_loss": 0.4641484553645046
+   },
+   {
+    "iterations": 600,
+    "val_ap": 0.5628572186436905,
+    "val_log_loss": 0.46394268496062446
+   },
+   {
+    "iterations": 625,
+    "val_ap": 0.5631085823638027,
+    "val_log_loss": 0.4637726327096127
+   },
+   {
+    "iterations": 650,
+    "val_ap": 0.5631624885831743,
+    "val_log_loss": 0.4637687440674683
+   },
+   {
+    "iterations": 675,
+    "val_ap": 0.5636579016237352,
+    "val_log_loss": 0.46352344469486395
+   },
+   {
+    "iterations": 700,
+    "val_ap": 0.5637184680024405,
+    "val_log_loss": 0.46346959229158463
+   },
+   {
+    "iterations": 725,
+    "val_ap": 0.5639849688629939,
+    "val_log_loss": 0.4633056493500517
+   },
+   {
+    "iterations": 750,
+    "val_ap": 0.5642079282886706,
+    "val_log_loss": 0.4632434939359914
+   },
+   {
+    "iterations": 775,
+    "val_ap": 0.5644175718080987,
+    "val_log_loss": 0.4631879260927211
+   },
+   {
+    "iterations": 800,
+    "val_ap": 0.5643610474608354,
+    "val_log_loss": 0.4631844432746018
+   },
+   {
+    "iterations": 825,
+    "val_ap": 0.5645134945294809,
+    "val_log_loss": 0.46305990597415636
+   },
+   {
+    "iterations": 850,
+    "val_ap": 0.5646986719342688,
+    "val_log_loss": 0.4629966157786441
+   },
+   {
+    "iterations": 875,
+    "val_ap": 0.5647014375622659,
+    "val_log_loss": 0.4629458286082795
+   },
+   {
+    "iterations": 900,
+    "val_ap": 0.564760210473027,
+    "val_log_loss": 0.46290127619944904
+   },
+   {
+    "iterations": 925,
+    "val_ap": 0.564962485377932,
+    "val_log_loss": 0.46279917938487464
+   },
+   {
+    "iterations": 950,
+    "val_ap": 0.5649722643540778,
+    "val_log_loss": 0.4627785696451829
+   },
+   {
+    "iterations": 975,
+    "val_ap": 0.5653007759124715,
+    "val_log_loss": 0.4626515941494448
+   },
+   {
+    "iterations": 1000,
+    "val_ap": 0.5654850162464107,
+    "val_log_loss": 0.46258188662810873
+   }
+  ]
+ },
+ "recordings": [
+  {
+   "session": "20260909-1",
+   "track": "D1",
+   "speech_min": 22.736,
+   "overlap_share": 0.147,
+   "lag_s": -0.04,
+   "lag_corr": 0.528,
+   "median_interval_s": 1.545,
+   "session_median_interval_s": 1.545,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-1",
+   "track": "R1",
+   "speech_min": 22.736,
+   "overlap_share": 0.147,
+   "lag_s": -0.02,
+   "lag_corr": 0.53,
+   "median_interval_s": 1.545,
+   "session_median_interval_s": 1.545,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-10",
+   "track": "D1",
+   "speech_min": 31.382,
+   "overlap_share": 0.25,
+   "lag_s": -0.08,
+   "lag_corr": 0.337,
+   "median_interval_s": 1.66,
+   "session_median_interval_s": 1.66,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-10",
+   "track": "R1",
+   "speech_min": 31.382,
+   "overlap_share": 0.25,
+   "lag_s": -0.12,
+   "lag_corr": 0.352,
+   "median_interval_s": 1.66,
+   "session_median_interval_s": 1.66,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-2",
+   "track": "D1",
+   "speech_min": 11.359,
+   "overlap_share": 0.534,
+   "lag_s": -0.1,
+   "lag_corr": 0.242,
+   "median_interval_s": 2.095,
+   "session_median_interval_s": 2.095,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-2",
+   "track": "R1",
+   "speech_min": 11.359,
+   "overlap_share": 0.534,
+   "lag_s": -0.08,
+   "lag_corr": 0.118,
+   "median_interval_s": 2.095,
+   "session_median_interval_s": 2.095,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-3",
+   "track": "D1",
+   "speech_min": 19.016,
+   "overlap_share": 0.391,
+   "lag_s": -0.08,
+   "lag_corr": 0.373,
+   "median_interval_s": 1.615,
+   "session_median_interval_s": 1.615,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-3",
+   "track": "R1",
+   "speech_min": 19.017,
+   "overlap_share": 0.391,
+   "lag_s": -0.13,
+   "lag_corr": 0.373,
+   "median_interval_s": 1.615,
+   "session_median_interval_s": 1.615,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-4",
+   "track": "D1",
+   "speech_min": 25.666,
+   "overlap_share": 0.214,
+   "lag_s": -0.08,
+   "lag_corr": 0.4,
+   "median_interval_s": 1.58,
+   "session_median_interval_s": 1.58,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-4",
+   "track": "R1",
+   "speech_min": 25.666,
+   "overlap_share": 0.214,
+   "lag_s": -0.07,
+   "lag_corr": 0.4,
+   "median_interval_s": 1.58,
+   "session_median_interval_s": 1.58,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-5",
+   "track": "D1",
+   "speech_min": 23.051,
+   "overlap_share": 0.245,
+   "lag_s": -0.09,
+   "lag_corr": 0.398,
+   "median_interval_s": 1.43,
+   "session_median_interval_s": 1.43,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-5",
+   "track": "R1",
+   "speech_min": 23.051,
+   "overlap_share": 0.245,
+   "lag_s": -0.08,
+   "lag_corr": 0.424,
+   "median_interval_s": 1.43,
+   "session_median_interval_s": 1.43,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-6",
+   "track": "D1",
+   "speech_min": 21.612,
+   "overlap_share": 0.356,
+   "lag_s": -0.07,
+   "lag_corr": 0.307,
+   "median_interval_s": 1.7,
+   "session_median_interval_s": 1.7,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-6",
+   "track": "R1",
+   "speech_min": 21.612,
+   "overlap_share": 0.356,
+   "lag_s": -0.1,
+   "lag_corr": 0.327,
+   "median_interval_s": 1.7,
+   "session_median_interval_s": 1.7,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-8",
+   "track": "D1",
+   "speech_min": 21.806,
+   "overlap_share": 0.086,
+   "lag_s": -0.03,
+   "lag_corr": 0.609,
+   "median_interval_s": 1.98,
+   "session_median_interval_s": 1.98,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-8",
+   "track": "R1",
+   "speech_min": 21.806,
+   "overlap_share": 0.086,
+   "lag_s": -0.11,
+   "lag_corr": 0.603,
+   "median_interval_s": 1.98,
+   "session_median_interval_s": 1.98,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-9",
+   "track": "D1",
+   "speech_min": 25.064,
+   "overlap_share": 0.099,
+   "lag_s": -0.13,
+   "lag_corr": 0.491,
+   "median_interval_s": 1.935,
+   "session_median_interval_s": 1.935,
+   "excluded": ""
+  },
+  {
+   "session": "20260909-9",
+   "track": "R1",
+   "speech_min": 25.064,
+   "overlap_share": 0.099,
+   "lag_s": -0.08,
+   "lag_corr": 0.479,
+   "median_interval_s": 1.935,
+   "session_median_interval_s": 1.935,
+   "excluded": ""
+  },
+  {
+   "session": "20260910-1",
+   "track": "D1",
+   "speech_min": 31.664,
+   "overlap_share": 0.347,
+   "lag_s": -0.15,
+   "lag_corr": 0.483,
+   "median_interval_s": 1.74,
+   "session_median_interval_s": 1.74,
+   "excluded": ""
+  },
+  {
+   "session": "20260910-1",
+   "track": "R1",
+   "speech_min": 27.622,
+   "overlap_share": 0.359,
+   "lag_s": -0.47,
+   "lag_corr": 0.499,
+   "median_interval_s": 1.73,
+   "session_median_interval_s": 1.74,
+   "excluded": "annotation does not match the audio"
+  },
+  {
+   "session": "20260910-2",
+   "track": "D1",
+   "speech_min": 16.828,
+   "overlap_share": 0.577,
+   "lag_s": -0.11,
+   "lag_corr": 0.402,
+   "median_interval_s": 3.9,
+   "session_median_interval_s": 3.9,
+   "excluded": ""
+  },
+  {
+   "session": "20260910-2",
+   "track": "R1",
+   "speech_min": 16.828,
+   "overlap_share": 0.577,
+   "lag_s": -0.1,
+   "lag_corr": 0.397,
+   "median_interval_s": 3.9,
+   "session_median_interval_s": 3.9,
+   "excluded": ""
+  },
+  {
+   "session": "20260910-4",
+   "track": "D1",
+   "speech_min": 20.003,
+   "overlap_share": 0.169,
+   "lag_s": -0.08,
+   "lag_corr": 0.495,
+   "median_interval_s": 1.46,
+   "session_median_interval_s": 1.46,
+   "excluded": ""
+  },
+  {
+   "session": "20260910-4",
+   "track": "R1",
+   "speech_min": 20.003,
+   "overlap_share": 0.169,
+   "lag_s": -0.08,
+   "lag_corr": 0.496,
+   "median_interval_s": 1.46,
+   "session_median_interval_s": 1.46,
+   "excluded": ""
+  },
+  {
+   "session": "20260910-5",
+   "track": "D1",
+   "speech_min": 25.423,
+   "overlap_share": 0.183,
+   "lag_s": -0.12,
+   "lag_corr": 0.449,
+   "median_interval_s": 1.57,
+   "session_median_interval_s": 1.57,
+   "excluded": ""
+  },
+  {
+   "session": "20260910-5",
+   "track": "R1",
+   "speech_min": 25.391,
+   "overlap_share": 0.183,
+   "lag_s": -0.13,
+   "lag_corr": 0.464,
+   "median_interval_s": 1.57,
+   "session_median_interval_s": 1.57,
+   "excluded": ""
+  },
+  {
+   "session": "20260910-6",
+   "track": "D1",
+   "speech_min": 28.827,
+   "overlap_share": 0.645,
+   "lag_s": -0.06,
+   "lag_corr": 0.376,
+   "median_interval_s": 4.81,
+   "session_median_interval_s": 4.81,
+   "excluded": "annotation in long chunks (median interval 4.8 s)"
+  },
+  {
+   "session": "20260910-6",
+   "track": "R1",
+   "speech_min": 28.827,
+   "overlap_share": 0.645,
+   "lag_s": 0.65,
+   "lag_corr": 0.37,
+   "median_interval_s": 4.81,
+   "session_median_interval_s": 4.81,
+   "excluded": "annotation does not match the audio; annotation in long chunks (median interval 4.8 s)"
+  },
+  {
+   "session": "20260910-7",
+   "track": "D1",
+   "speech_min": 38.663,
+   "overlap_share": 0.152,
+   "lag_s": -0.08,
+   "lag_corr": 0.501,
+   "median_interval_s": 1.5,
+   "session_median_interval_s": 1.5,
+   "excluded": ""
+  },
+  {
+   "session": "20260910-7",
+   "track": "R1",
+   "speech_min": 38.665,
+   "overlap_share": 0.152,
+   "lag_s": -0.06,
+   "lag_corr": 0.512,
+   "median_interval_s": 1.5,
+   "session_median_interval_s": 1.5,
+   "excluded": ""
+  },
+  {
+   "session": "20260911-1",
+   "track": "D1",
+   "speech_min": 20.434,
+   "overlap_share": 0.13,
+   "lag_s": -0.14,
+   "lag_corr": 0.493,
+   "median_interval_s": 1.49,
+   "session_median_interval_s": 1.49,
+   "excluded": ""
+  },
+  {
+   "session": "20260911-1",
+   "track": "R1",
+   "speech_min": 20.395,
+   "overlap_share": 0.13,
+   "lag_s": -0.14,
+   "lag_corr": 0.495,
+   "median_interval_s": 1.49,
+   "session_median_interval_s": 1.49,
+   "excluded": ""
+  },
+  {
+   "session": "20260911-2",
+   "track": "D1",
+   "speech_min": 22.689,
+   "overlap_share": 0.341,
+   "lag_s": -0.13,
+   "lag_corr": 0.385,
+   "median_interval_s": 2.07,
+   "session_median_interval_s": 2.07,
+   "excluded": ""
+  },
+  {
+   "session": "20260911-2",
+   "track": "R1",
+   "speech_min": 22.098,
+   "overlap_share": 0.345,
+   "lag_s": 32.5,
+   "lag_corr": 0.395,
+   "median_interval_s": 2.07,
+   "session_median_interval_s": 2.07,
+   "excluded": "annotation does not match the audio"
+  },
+  {
+   "session": "20260911-3",
+   "track": "D1",
+   "speech_min": 19.744,
+   "overlap_share": 0.364,
+   "lag_s": -0.13,
+   "lag_corr": 0.408,
+   "median_interval_s": 1.62,
+   "session_median_interval_s": 1.62,
+   "excluded": ""
+  },
+  {
+   "session": "20260911-3",
+   "track": "R1",
+   "speech_min": 19.692,
+   "overlap_share": 0.363,
+   "lag_s": -0.12,
+   "lag_corr": 0.347,
+   "median_interval_s": 1.62,
+   "session_median_interval_s": 1.62,
+   "excluded": ""
+  },
+  {
+   "session": "20260911-5",
+   "track": "D1",
+   "speech_min": 21.619,
+   "overlap_share": 0.152,
+   "lag_s": -0.12,
+   "lag_corr": 0.48,
+   "median_interval_s": 1.87,
+   "session_median_interval_s": 1.87,
+   "excluded": ""
+  },
+  {
+   "session": "20260911-5",
+   "track": "R1",
+   "speech_min": 21.62,
+   "overlap_share": 0.152,
+   "lag_s": -0.12,
+   "lag_corr": 0.483,
+   "median_interval_s": 1.87,
+   "session_median_interval_s": 1.87,
+   "excluded": ""
+  },
+  {
+   "session": "20260911-6",
+   "track": "D1",
+   "speech_min": 23.408,
+   "overlap_share": 0.317,
+   "lag_s": -0.08,
+   "lag_corr": 0.468,
+   "median_interval_s": 1.42,
+   "session_median_interval_s": 1.42,
+   "excluded": ""
+  },
+  {
+   "session": "20260911-6",
+   "track": "R1",
+   "speech_min": 23.408,
+   "overlap_share": 0.317,
+   "lag_s": -0.06,
+   "lag_corr": 0.452,
+   "median_interval_s": 1.42,
+   "session_median_interval_s": 1.42,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-1",
+   "track": "D1",
+   "speech_min": 16.119,
+   "overlap_share": 0.132,
+   "lag_s": -0.11,
+   "lag_corr": 0.512,
+   "median_interval_s": 1.53,
+   "session_median_interval_s": 1.53,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-1",
+   "track": "R1",
+   "speech_min": 15.953,
+   "overlap_share": 0.134,
+   "lag_s": -0.1,
+   "lag_corr": 0.516,
+   "median_interval_s": 1.53,
+   "session_median_interval_s": 1.53,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-2",
+   "track": "D1",
+   "speech_min": 19.927,
+   "overlap_share": 0.076,
+   "lag_s": 0.0,
+   "lag_corr": 0.496,
+   "median_interval_s": 2.48,
+   "session_median_interval_s": 2.48,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-2",
+   "track": "R1",
+   "speech_min": 19.927,
+   "overlap_share": 0.076,
+   "lag_s": -0.09,
+   "lag_corr": 0.484,
+   "median_interval_s": 2.48,
+   "session_median_interval_s": 2.48,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-3",
+   "track": "D1",
+   "speech_min": 15.96,
+   "overlap_share": 0.08,
+   "lag_s": -0.18,
+   "lag_corr": 0.358,
+   "median_interval_s": 1.81,
+   "session_median_interval_s": 1.81,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-3",
+   "track": "R1",
+   "speech_min": 15.852,
+   "overlap_share": 0.081,
+   "lag_s": -0.17,
+   "lag_corr": 0.333,
+   "median_interval_s": 1.81,
+   "session_median_interval_s": 1.81,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-4",
+   "track": "D1",
+   "speech_min": 14.39,
+   "overlap_share": 0.027,
+   "lag_s": -0.08,
+   "lag_corr": 0.604,
+   "median_interval_s": 1.79,
+   "session_median_interval_s": 1.79,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-4",
+   "track": "R1",
+   "speech_min": 14.39,
+   "overlap_share": 0.027,
+   "lag_s": -0.08,
+   "lag_corr": 0.632,
+   "median_interval_s": 1.79,
+   "session_median_interval_s": 1.79,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-5",
+   "track": "D1",
+   "speech_min": 18.198,
+   "overlap_share": 0.031,
+   "lag_s": -0.09,
+   "lag_corr": 0.53,
+   "median_interval_s": 1.91,
+   "session_median_interval_s": 1.91,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-5",
+   "track": "R1",
+   "speech_min": 18.198,
+   "overlap_share": 0.031,
+   "lag_s": -0.06,
+   "lag_corr": 0.548,
+   "median_interval_s": 1.91,
+   "session_median_interval_s": 1.91,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-6",
+   "track": "D1",
+   "speech_min": 16.327,
+   "overlap_share": 0.053,
+   "lag_s": -0.07,
+   "lag_corr": 0.558,
+   "median_interval_s": 1.775,
+   "session_median_interval_s": 1.775,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-6",
+   "track": "R1",
+   "speech_min": 16.327,
+   "overlap_share": 0.053,
+   "lag_s": -0.07,
+   "lag_corr": 0.532,
+   "median_interval_s": 1.775,
+   "session_median_interval_s": 1.775,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-7",
+   "track": "D1",
+   "speech_min": 18.729,
+   "overlap_share": 0.174,
+   "lag_s": -0.14,
+   "lag_corr": 0.435,
+   "median_interval_s": 1.59,
+   "session_median_interval_s": 1.59,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-7",
+   "track": "R1",
+   "speech_min": 18.703,
+   "overlap_share": 0.174,
+   "lag_s": -0.12,
+   "lag_corr": 0.463,
+   "median_interval_s": 1.59,
+   "session_median_interval_s": 1.59,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-9",
+   "track": "D1",
+   "speech_min": 18.901,
+   "overlap_share": 0.091,
+   "lag_s": -0.12,
+   "lag_corr": 0.498,
+   "median_interval_s": 1.615,
+   "session_median_interval_s": 1.615,
+   "excluded": ""
+  },
+  {
+   "session": "20260914-9",
+   "track": "R1",
+   "speech_min": 18.901,
+   "overlap_share": 0.091,
+   "lag_s": -0.1,
+   "lag_corr": 0.514,
+   "median_interval_s": 1.615,
+   "session_median_interval_s": 1.615,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-11",
+   "track": "D1",
+   "speech_min": 19.846,
+   "overlap_share": 0.257,
+   "lag_s": -0.13,
+   "lag_corr": 0.387,
+   "median_interval_s": 1.71,
+   "session_median_interval_s": 1.71,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-11",
+   "track": "R1",
+   "speech_min": 19.835,
+   "overlap_share": 0.257,
+   "lag_s": -0.13,
+   "lag_corr": 0.366,
+   "median_interval_s": 1.71,
+   "session_median_interval_s": 1.71,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-12",
+   "track": "D1",
+   "speech_min": 17.014,
+   "overlap_share": 0.384,
+   "lag_s": -0.15,
+   "lag_corr": 0.391,
+   "median_interval_s": 1.53,
+   "session_median_interval_s": 1.53,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-12",
+   "track": "R1",
+   "speech_min": 17.014,
+   "overlap_share": 0.384,
+   "lag_s": -0.16,
+   "lag_corr": 0.409,
+   "median_interval_s": 1.53,
+   "session_median_interval_s": 1.53,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-2",
+   "track": "D1",
+   "speech_min": 21.641,
+   "overlap_share": 0.142,
+   "lag_s": -0.11,
+   "lag_corr": 0.481,
+   "median_interval_s": 1.53,
+   "session_median_interval_s": 1.535,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-2",
+   "track": "R1",
+   "speech_min": 21.625,
+   "overlap_share": 0.142,
+   "lag_s": -0.1,
+   "lag_corr": 0.506,
+   "median_interval_s": 1.535,
+   "session_median_interval_s": 1.535,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-3",
+   "track": "D1",
+   "speech_min": 23.133,
+   "overlap_share": 0.18,
+   "lag_s": -0.14,
+   "lag_corr": 0.411,
+   "median_interval_s": 1.88,
+   "session_median_interval_s": 1.885,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-3",
+   "track": "R1",
+   "speech_min": 23.111,
+   "overlap_share": 0.18,
+   "lag_s": -0.14,
+   "lag_corr": 0.419,
+   "median_interval_s": 1.885,
+   "session_median_interval_s": 1.885,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-4",
+   "track": "D1",
+   "speech_min": 23.85,
+   "overlap_share": 0.203,
+   "lag_s": -0.11,
+   "lag_corr": 0.318,
+   "median_interval_s": 5.3,
+   "session_median_interval_s": 5.3,
+   "excluded": "annotation in long chunks (median interval 5.3 s)"
+  },
+  {
+   "session": "20260915-4",
+   "track": "R1",
+   "speech_min": 23.85,
+   "overlap_share": 0.203,
+   "lag_s": -0.11,
+   "lag_corr": 0.352,
+   "median_interval_s": 5.3,
+   "session_median_interval_s": 5.3,
+   "excluded": "annotation in long chunks (median interval 5.3 s)"
+  },
+  {
+   "session": "20260915-5",
+   "track": "D1",
+   "speech_min": 26.591,
+   "overlap_share": 0.092,
+   "lag_s": -0.11,
+   "lag_corr": 0.399,
+   "median_interval_s": 2.13,
+   "session_median_interval_s": 2.13,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-5",
+   "track": "R1",
+   "speech_min": 26.591,
+   "overlap_share": 0.092,
+   "lag_s": -0.1,
+   "lag_corr": 0.433,
+   "median_interval_s": 2.13,
+   "session_median_interval_s": 2.13,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-6",
+   "track": "D1",
+   "speech_min": 25.706,
+   "overlap_share": 0.254,
+   "lag_s": -0.1,
+   "lag_corr": 0.178,
+   "median_interval_s": 2.36,
+   "session_median_interval_s": 2.36,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-6",
+   "track": "R1",
+   "speech_min": 25.706,
+   "overlap_share": 0.254,
+   "lag_s": -0.13,
+   "lag_corr": 0.186,
+   "median_interval_s": 2.36,
+   "session_median_interval_s": 2.36,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-7",
+   "track": "D1",
+   "speech_min": 24.08,
+   "overlap_share": 0.1,
+   "lag_s": -0.1,
+   "lag_corr": 0.448,
+   "median_interval_s": 1.76,
+   "session_median_interval_s": 1.76,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-7",
+   "track": "R1",
+   "speech_min": 24.08,
+   "overlap_share": 0.1,
+   "lag_s": -0.1,
+   "lag_corr": 0.471,
+   "median_interval_s": 1.76,
+   "session_median_interval_s": 1.76,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-9",
+   "track": "D1",
+   "speech_min": 22.16,
+   "overlap_share": 0.289,
+   "lag_s": -0.12,
+   "lag_corr": 0.47,
+   "median_interval_s": 1.54,
+   "session_median_interval_s": 1.54,
+   "excluded": ""
+  },
+  {
+   "session": "20260915-9",
+   "track": "R1",
+   "speech_min": 22.16,
+   "overlap_share": 0.289,
+   "lag_s": -0.12,
+   "lag_corr": 0.493,
+   "median_interval_s": 1.54,
+   "session_median_interval_s": 1.54,
+   "excluded": ""
+  },
+  {
+   "session": "20260916-3",
+   "track": "D1",
+   "speech_min": 21.285,
+   "overlap_share": 0.193,
+   "lag_s": -0.14,
+   "lag_corr": 0.284,
+   "median_interval_s": 1.845,
+   "session_median_interval_s": 1.845,
+   "excluded": ""
+  },
+  {
+   "session": "20260916-3",
+   "track": "R1",
+   "speech_min": 21.248,
+   "overlap_share": 0.193,
+   "lag_s": -0.11,
+   "lag_corr": 0.304,
+   "median_interval_s": 1.845,
+   "session_median_interval_s": 1.845,
+   "excluded": ""
+  },
+  {
+   "session": "20260916-4",
+   "track": "D1",
+   "speech_min": 23.155,
+   "overlap_share": 0.311,
+   "lag_s": -18.05,
+   "lag_corr": 0.215,
+   "median_interval_s": 2.55,
+   "session_median_interval_s": 2.55,
+   "excluded": "annotation does not match the audio"
+  },
+  {
+   "session": "20260916-4",
+   "track": "R1",
+   "speech_min": 23.056,
+   "overlap_share": 0.313,
+   "lag_s": 0.21,
+   "lag_corr": 0.278,
+   "median_interval_s": 2.54,
+   "session_median_interval_s": 2.55,
+   "excluded": "annotation does not match the audio"
+  },
+  {
+   "session": "20260916-8",
+   "track": "D1",
+   "speech_min": 17.713,
+   "overlap_share": 0.156,
+   "lag_s": -0.1,
+   "lag_corr": 0.436,
+   "median_interval_s": 1.77,
+   "session_median_interval_s": 1.77,
+   "excluded": ""
+  },
+  {
+   "session": "20260916-8",
+   "track": "R1",
+   "speech_min": 17.713,
+   "overlap_share": 0.156,
+   "lag_s": -0.09,
+   "lag_corr": 0.504,
+   "median_interval_s": 1.77,
+   "session_median_interval_s": 1.77,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-10",
+   "track": "D1",
+   "speech_min": 15.578,
+   "overlap_share": 0.334,
+   "lag_s": -0.11,
+   "lag_corr": 0.259,
+   "median_interval_s": 3.2,
+   "session_median_interval_s": 3.275,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-10",
+   "track": "R1",
+   "speech_min": 15.411,
+   "overlap_share": 0.33,
+   "lag_s": -0.1,
+   "lag_corr": 0.296,
+   "median_interval_s": 3.275,
+   "session_median_interval_s": 3.275,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-11",
+   "track": "D1",
+   "speech_min": 19.5,
+   "overlap_share": 0.378,
+   "lag_s": -0.07,
+   "lag_corr": 0.346,
+   "median_interval_s": 1.41,
+   "session_median_interval_s": 1.41,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-11",
+   "track": "R1",
+   "speech_min": 19.472,
+   "overlap_share": 0.379,
+   "lag_s": -0.05,
+   "lag_corr": 0.366,
+   "median_interval_s": 1.41,
+   "session_median_interval_s": 1.41,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-12",
+   "track": "D1",
+   "speech_min": 17.872,
+   "overlap_share": 0.152,
+   "lag_s": -0.1,
+   "lag_corr": 0.344,
+   "median_interval_s": 1.67,
+   "session_median_interval_s": 1.67,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-12",
+   "track": "R1",
+   "speech_min": 17.872,
+   "overlap_share": 0.152,
+   "lag_s": -0.07,
+   "lag_corr": 0.378,
+   "median_interval_s": 1.67,
+   "session_median_interval_s": 1.67,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-2",
+   "track": "D1",
+   "speech_min": 26.531,
+   "overlap_share": 0.487,
+   "lag_s": -0.07,
+   "lag_corr": 0.183,
+   "median_interval_s": 6.63,
+   "session_median_interval_s": 6.63,
+   "excluded": "annotation in long chunks (median interval 6.6 s)"
+  },
+  {
+   "session": "20260918-2",
+   "track": "R1",
+   "speech_min": 26.531,
+   "overlap_share": 0.487,
+   "lag_s": -9.65,
+   "lag_corr": 0.17,
+   "median_interval_s": 6.63,
+   "session_median_interval_s": 6.63,
+   "excluded": "annotation does not match the audio; annotation in long chunks (median interval 6.6 s)"
+  },
+  {
+   "session": "20260918-3",
+   "track": "D1",
+   "speech_min": 18.898,
+   "overlap_share": 0.407,
+   "lag_s": -0.16,
+   "lag_corr": 0.305,
+   "median_interval_s": 1.815,
+   "session_median_interval_s": 1.815,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-3",
+   "track": "R1",
+   "speech_min": 18.898,
+   "overlap_share": 0.407,
+   "lag_s": -0.11,
+   "lag_corr": 0.325,
+   "median_interval_s": 1.815,
+   "session_median_interval_s": 1.815,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-4",
+   "track": "D1",
+   "speech_min": 26.337,
+   "overlap_share": 0.6,
+   "lag_s": -0.05,
+   "lag_corr": 0.218,
+   "median_interval_s": 2.43,
+   "session_median_interval_s": 2.43,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-4",
+   "track": "R1",
+   "speech_min": 26.337,
+   "overlap_share": 0.6,
+   "lag_s": -0.06,
+   "lag_corr": 0.231,
+   "median_interval_s": 2.43,
+   "session_median_interval_s": 2.43,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-5",
+   "track": "D1",
+   "speech_min": 26.413,
+   "overlap_share": 0.564,
+   "lag_s": -0.41,
+   "lag_corr": 0.157,
+   "median_interval_s": 2.77,
+   "session_median_interval_s": 2.78,
+   "excluded": "annotation does not match the audio"
+  },
+  {
+   "session": "20260918-5",
+   "track": "R1",
+   "speech_min": 26.395,
+   "overlap_share": 0.564,
+   "lag_s": -0.45,
+   "lag_corr": 0.2,
+   "median_interval_s": 2.78,
+   "session_median_interval_s": 2.78,
+   "excluded": "annotation does not match the audio"
+  },
+  {
+   "session": "20260918-6",
+   "track": "D1",
+   "speech_min": 17.239,
+   "overlap_share": 0.334,
+   "lag_s": -0.11,
+   "lag_corr": 0.378,
+   "median_interval_s": 1.5,
+   "session_median_interval_s": 1.5,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-6",
+   "track": "R1",
+   "speech_min": 18.134,
+   "overlap_share": 0.333,
+   "lag_s": -0.1,
+   "lag_corr": 0.419,
+   "median_interval_s": 1.46,
+   "session_median_interval_s": 1.5,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-7",
+   "track": "D1",
+   "speech_min": 25.372,
+   "overlap_share": 0.319,
+   "lag_s": -0.39,
+   "lag_corr": 0.423,
+   "median_interval_s": 1.37,
+   "session_median_interval_s": 1.37,
+   "excluded": "annotation does not match the audio"
+  },
+  {
+   "session": "20260918-7",
+   "track": "R1",
+   "speech_min": 25.378,
+   "overlap_share": 0.32,
+   "lag_s": -0.34,
+   "lag_corr": 0.463,
+   "median_interval_s": 1.365,
+   "session_median_interval_s": 1.37,
+   "excluded": "annotation does not match the audio"
+  },
+  {
+   "session": "20260918-8",
+   "track": "D1",
+   "speech_min": 24.693,
+   "overlap_share": 0.252,
+   "lag_s": -0.01,
+   "lag_corr": 0.378,
+   "median_interval_s": 1.9,
+   "session_median_interval_s": 1.9,
+   "excluded": ""
+  },
+  {
+   "session": "20260918-8",
+   "track": "R1",
+   "speech_min": 24.649,
+   "overlap_share": 0.253,
+   "lag_s": -0.12,
+   "lag_corr": 0.413,
+   "median_interval_s": 1.895,
+   "session_median_interval_s": 1.9,
+   "excluded": ""
+  },
+  {
+   "session": "20260924-8",
+   "track": "D1",
+   "speech_min": 15.479,
+   "overlap_share": 0.209,
+   "lag_s": -0.2,
+   "lag_corr": 0.401,
+   "median_interval_s": 1.56,
+   "session_median_interval_s": 1.565,
+   "excluded": ""
+  },
+  {
+   "session": "20260924-8",
+   "track": "R1",
+   "speech_min": 15.455,
+   "overlap_share": 0.209,
+   "lag_s": -0.13,
+   "lag_corr": 0.401,
+   "median_interval_s": 1.565,
+   "session_median_interval_s": 1.565,
+   "excluded": ""
+  },
+  {
+   "session": "20260929-2",
+   "track": "D1",
+   "speech_min": 18.2,
+   "overlap_share": 0.02,
+   "lag_s": 0.06,
+   "lag_corr": 0.388,
+   "median_interval_s": 2.0,
+   "session_median_interval_s": 2.0,
+   "excluded": "annotation does not match the audio"
+  },
+  {
+   "session": "20260929-2",
+   "track": "R1",
+   "speech_min": 18.195,
+   "overlap_share": 0.02,
+   "lag_s": -0.08,
+   "lag_corr": 0.486,
+   "median_interval_s": 2.0,
+   "session_median_interval_s": 2.0,
+   "excluded": ""
+  },
+  {
+   "session": "20261013-2",
+   "track": "D1",
+   "speech_min": 19.611,
+   "overlap_share": 0.336,
+   "lag_s": 0.02,
+   "lag_corr": 0.447,
+   "median_interval_s": 1.635,
+   "session_median_interval_s": 1.64,
+   "excluded": ""
+  },
+  {
+   "session": "20261013-2",
+   "track": "R1",
+   "speech_min": 19.557,
+   "overlap_share": 0.335,
+   "lag_s": 0.13,
+   "lag_corr": 0.449,
+   "median_interval_s": 1.64,
+   "session_median_interval_s": 1.64,
+   "excluded": "annotation does not match the audio"
+  },
+  {
+   "session": "20261013-4",
+   "track": "D1",
+   "speech_min": 21.708,
+   "overlap_share": 0.273,
+   "lag_s": -0.2,
+   "lag_corr": 0.358,
+   "median_interval_s": 1.97,
+   "session_median_interval_s": 1.97,
+   "excluded": ""
+  },
+  {
+   "session": "20261013-4",
+   "track": "R1",
+   "speech_min": 21.708,
+   "overlap_share": 0.273,
+   "lag_s": -0.36,
+   "lag_corr": 0.351,
+   "median_interval_s": 1.97,
+   "session_median_interval_s": 1.97,
+   "excluded": "annotation does not match the audio"
+  },
+  {
+   "session": "20261014-1",
+   "track": "D1",
+   "speech_min": 20.018,
+   "overlap_share": 0.324,
+   "lag_s": -0.05,
+   "lag_corr": 0.454,
+   "median_interval_s": 1.73,
+   "session_median_interval_s": 1.73,
+   "excluded": ""
+  },
+  {
+   "session": "20261014-1",
+   "track": "R1",
+   "speech_min": 19.962,
+   "overlap_share": 0.325,
+   "lag_s": -0.13,
+   "lag_corr": 0.438,
+   "median_interval_s": 1.73,
+   "session_median_interval_s": 1.73,
+   "excluded": ""
+  },
+  {
+   "session": "20261014-3",
+   "track": "D1",
+   "speech_min": 20.74,
+   "overlap_share": 0.289,
+   "lag_s": -0.2,
+   "lag_corr": 0.439,
+   "median_interval_s": 1.75,
+   "session_median_interval_s": 1.75,
+   "excluded": ""
+  },
+  {
+   "session": "20261014-3",
+   "track": "R1",
+   "speech_min": 20.74,
+   "overlap_share": 0.289,
+   "lag_s": -0.22,
+   "lag_corr": 0.427,
+   "median_interval_s": 1.75,
+   "session_median_interval_s": 1.75,
+   "excluded": ""
+  }
+ ]
+}

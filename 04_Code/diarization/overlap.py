@@ -8,8 +8,16 @@ Training labels (>= 2 reference speakers) come from the tune split only. To keep
 numbers honest, a tune session is processed with a model trained on the other tune sessions
 (leave-one-session-out); every other session uses the model trained on all tune sessions.
 Models: outputs/models/overlap/<name>.joblib (train with scripts/train_overlap.py).
+
+Model "trainset": trained on the training set (scripts/train_overlap_trainset.py), one model for
+every session, kept in its own folder: outputs/models/overlap_full_training/trainset.joblib (with
+trainset.json: the recordings used and left out). Loaded with load_model(session, "trainset").
+main.py uses it by default (--overlap-model trainset); load_model(session) without a name still
+gives the tune-split models above.
 """
 from __future__ import annotations
+
+from pathlib import Path
 
 import joblib
 import numpy as np
@@ -22,7 +30,14 @@ from src.config import OUTPUTS_DIR, TUNE_SESSIONS
 from .audio import SAMPLE_RATE
 from .features import HOP_S, cmvn, frame_mask, mfcc
 
-MODEL_DIR = OUTPUTS_DIR / "models" / "overlap"
+MODEL_DIR = OUTPUTS_DIR / "models" / "overlap"                           # tune-split models
+TRAINSET_MODEL_DIR = OUTPUTS_DIR / "models" / "overlap_full_training"    # the training-set model
+TRAINSET_MODEL = "trainset"
+
+
+def model_dir(name: str | None) -> Path:
+    """Folder of a model file: the training-set model has its own folder."""
+    return TRAINSET_MODEL_DIR if name == TRAINSET_MODEL else MODEL_DIR
 
 
 def detector_features(audio: np.ndarray, vad, context: int = 25) -> np.ndarray:
@@ -55,10 +70,13 @@ def model_name(session: str) -> str:
     return f"loso_{session}" if session in TUNE_SESSIONS else "all_tune"
 
 
-def load_model(session: str):
-    path = MODEL_DIR / f"{model_name(session)}.joblib"
+def load_model(session: str, name: str | None = None):
+    """The detector for one session: the model file `name` (e.g. "trainset") when given, otherwise
+    model_name(session)."""
+    path = model_dir(name) / f"{name or model_name(session)}.joblib"
     if not path.is_file():
-        raise FileNotFoundError(f"{path} missing: run scripts/train_overlap.py first")
+        script = "train_overlap_trainset.py" if name == TRAINSET_MODEL else "train_overlap.py"
+        raise FileNotFoundError(f"{path} missing: run scripts/{script} first")
     return joblib.load(path)
 
 
@@ -95,5 +113,6 @@ def mask_to_regions(mask: np.ndarray) -> list[tuple[float, float]]:
 
 
 def save_model(model, name: str) -> None:
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    joblib.dump(model, MODEL_DIR / f"{name}.joblib")
+    folder = model_dir(name)
+    folder.mkdir(parents=True, exist_ok=True)
+    joblib.dump(model, folder / f"{name}.joblib")

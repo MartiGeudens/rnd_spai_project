@@ -26,11 +26,12 @@ Three kinds of candidates
 -------------------------
   solo    every labelled solo piece; scores = its row of clusters.piece_scores
   stream  every separated stream with at least MIN_STREAM_FRAMES frames:
-            stream_mode "cluster" (now): the streams went through the GMM step and the clustering as
+            stream_mode "score" (default): streams are only scored against the final speaker models
+              (llr); the clustering sees the solo pieces only.
+            stream_mode "cluster": the streams went through the GMM step and the clustering as
               extra pieces (extend_with_streams), so a stream's scores are its row of
               clusters.piece_scores and cluster_speaker its clustering label. Streams too short for their
               own model (fewer than the scorer's min_frames) are scored as in "score" mode.
-            stream_mode "score": streams are only scored against the final speaker models (llr).
           If an overlap region has more streams than there are speakers, only the best-scoring ones
           are kept: the next block cannot give two simultaneous streams the same speaker.
   gap     speech (oracle VAD) covered by neither a labelled solo piece nor a scored stream: solo
@@ -69,13 +70,13 @@ Calling it from main.py
     streams = stream_features(streams_from_regions(regions), stats)
     scorer = GmmSpeakerScorer(load_ubm("ubm_512.pkl"))
 
-    # stream_mode "cluster" (now): the streams also go through the GMM step and the clustering
-    mfcc_x, seg_x = extend_with_streams(mfcc, seg, streams)
-    clusters = AhcClusterer(scorer).cluster(mfcc_x, seg_x, scorer.score(mfcc_x, seg_x))
-    cands = CandidateBuilder(scorer, stream_mode="cluster").build(clusters, seg_x, mfcc_x, vad, streams)
-    # stream_mode "score" (later, if the comparison says so): cluster the solo pieces only
-    #   clusters = AhcClusterer(scorer).cluster(mfcc, seg, scorer.score(mfcc, seg))
-    #   cands = CandidateBuilder(scorer, stream_mode="score").build(clusters, seg, mfcc, vad, streams)
+    # stream_mode "score" (default): cluster the solo pieces only, then score the streams
+    clusters = AhcClusterer(scorer).cluster(mfcc, seg, scorer.score(mfcc, seg))
+    cands = CandidateBuilder(scorer, stream_mode="score").build(clusters, seg, mfcc, vad, streams)
+    # stream_mode "cluster": the streams also go through the GMM step and the clustering
+    #   mfcc_x, seg_x = extend_with_streams(mfcc, seg, streams)
+    #   clusters = AhcClusterer(scorer).cluster(mfcc_x, seg_x, scorer.score(mfcc_x, seg_x))
+    #   cands = CandidateBuilder(scorer, stream_mode="cluster").build(clusters, seg_x, mfcc_x, vad, streams)
 
     for w in streams.warnings + cands.warnings:
         print("warning:", w)
@@ -109,7 +110,7 @@ from speechfeatureextraction import (
 # ============================================================================ settings
 
 NUM_CEPS = DEFAULT_NUM_CEPS
-STREAM_MODE = "cluster"  # "cluster" (streams go through GMM + clustering) or "score" (scored only)
+STREAM_MODE = "score"    # "score" (streams scored only) or "cluster" (streams go through GMM + clustering)
 MIN_STREAM_FRAMES = 5    # shorter streams are skipped (50 ms)
 MIN_GAP_FRAMES = 3       # shorter gap stretches are skipped (30 ms)
 MIX_TRACK = "mix"        # track_id of the solo and gap candidates

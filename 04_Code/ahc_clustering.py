@@ -19,7 +19,7 @@ Method
 
 2. Merging, down to one cluster. Every merge is recorded in a history table, so the stop threshold
    can be applied afterwards (point 3).
-   method="readapt" (default; Zhu et al. 2005: merge, retrain, threshold stop):
+   method="readapt" (Zhu et al. 2005: merge, retrain, threshold stop):
        each cluster c keeps the summed statistics n_c, F_c of its pieces; its model is
        adapt_means(n_c, F_c), the same as adapting the UBM on all of its frames at once.
            LLR(X_c | model d) = sum over pieces i in c of T_i * LLR(X_i | model d) / T_c
@@ -28,16 +28,30 @@ Method
        Repeat: merge the pair with the highest CLR into m; n_m = n_c + n_d, F_m = F_c + F_d;
        rebuild m's model; score every seed piece against it once (the 5 best UBM Gaussians of
        each frame are found once and reused); update m's CLR with every other cluster.
-   method="average" (the first, simpler version): scipy average linkage on the fixed CLR matrix
-       of the seeds (distance = max CLR - CLR). The CLR of two clusters is the mean CLR of their
-       piece pairs; no model is rebuilt.
+   method="average" (default): scipy average linkage on the fixed CLR matrix of the seeds
+       (distance = max CLR - CLR). The CLR of two clusters is the mean CLR of their piece pairs;
+       no model is rebuilt. On the development sessions "readapt" merged almost everything into
+       one cluster, while the "average" merge scores fall steadily, which suits a threshold.
 
-3. Stop (cut). Merging stops at the first merge whose CLR is below theta. Then the number of
-   speakers is kept between k_min = 2 and k_max = 8 (the range seen in train and dev): merging
-   goes on past theta while K > 8 and never goes below 2. theta = 0 to start: CLR > 0 means each
-   side's frames fit the other's model better than the UBM. theta is the main setting to tune
-   (best DER on held-out sessions; Zhu et al. 2005, Sell et al. 2018). cut(history, theta) gives
-   K for any theta from one history table without merging again.
+3. Stop (cut). Merging stops at the first merge whose CLR is below the stop threshold. Then the
+   number of speakers is kept between k_min and k_max (defaults 1 and 10; the recordings of train
+   and dev have 2-8 speakers): merging goes on past the threshold while K > k_max and never goes
+   below k_min. cut(history, threshold) gives K for any threshold from one history table without
+   merging again. The threshold comes from theta in one of two ways (theta_mode):
+   "absolute": the threshold is theta itself, a CLR value, e.g. theta = 0 (the first setting,
+       used with k_min = 2 and k_max = 8): CLR > 0 means each side's frames fit the other's model
+       better than the UBM. A fixed CLR threshold is the usual design (Zhu et al. 2005; tuned on
+       held-out data, Sell et al. 2018).
+   "relative" (default, theta = -0.1): the threshold is set per recording,
+           threshold = mu + theta * sigma,
+       where mu and sigma are the mean and standard deviation of the CLR over all pairs of seeds of
+       this recording. Merging stops when the two most similar clusters left are no more alike than
+       a typical pair of seeds of the same recording (theta < 0: somewhat less alike). This is the
+       idea of z-norm score normalisation (Auckenthaler et al. 2000) applied within one recording:
+       the CLR level differs from recording to recording, so one fixed CLR threshold does not carry
+       over. theta = -0.1 with k_min = 1 and k_max = 10 was chosen on the tune sessions by replaying
+       saved merge histories (scripts/stopping_rule_study.py); mu, sigma and the threshold are
+       saved in the settings.
    With "readapt" the merge CLRs need not fall steadily; the rule above is applied as stated.
 
 4. Final speaker models. Each final cluster's model is adapted from the summed statistics of its
@@ -78,17 +92,21 @@ Outputs (ClusteringResult)
   a solo-speech RTTM and the settings. The candidate list for the next block (overlap_assignment.py)
   is built from this result by speaker_candidates.CandidateBuilder.
 
-Not done yet: spectral clustering as an alternative, the dendrogram plot, and the checks (purity and
-coverage per session, estimated vs true K, confusion part of DER on solo speech, theta sweep).
+Not done yet: spectral clustering as an alternative and the dendrogram plot. The checks (purity and
+coverage per session, estimated vs true K, confusion on solo speech) are in
+scripts/clustering_diagnostics.py, the comparison of stop rules in scripts/stopping_rule_study.py.
 
-Calling it from main.py (once the pipeline order is fixed; main.py is not changed yet)
--------------------------------------------------------------------------------------
+Calling it (as main.py does)
+----------------------------
     from gmm_speaker_scoring import GmmSpeakerScorer, load_ubm
     from ahc_clustering import AhcClusterer
 
     scorer = GmmSpeakerScorer(load_ubm("ubm_512.pkl"))
     scores = scorer.score(mfcc, seg_result)          # or (mfcc_x, seg_x) with streams appended
     clusters = AhcClusterer(scorer).cluster(mfcc, seg_result, scores)
+    # defaults: average linkage, threshold set per recording (theta -0.1), 1-10 speakers;
+    # the first setting: AhcClusterer(scorer, method="readapt", theta_mode="absolute", theta=0.0,
+    #                                 k_min=2, k_max=8)
     for w in clusters.warnings:
         print("warning:", w)
     clusters.save(args.out_dir, f"{args.session}_{args.track}")
@@ -111,10 +129,11 @@ from gmm_speaker_scoring import Ubm, _loglik_on, _write_csv, adapt_means, llr, t
 
 # ============================================================================ settings
 
-METHOD = "readapt"       # "readapt" (merge, rebuild model, re-score) or "average" (fixed CLR matrix)
-THETA = 0.0              # stop threshold on CLR (to be tuned)
-K_MIN = 2                # never fewer speakers than this
-K_MAX = 8                # never more speakers than this
+METHOD = "average"       # "average" (fixed CLR matrix) or "readapt" (merge, rebuild model, re-score)
+THETA = -0.1             # stop threshold: c in mu + c * sigma ("relative") or a CLR value ("absolute", e.g. 0)
+THETA_MODE = "relative"  # "relative" (threshold set per recording) or "absolute" (theta is the threshold)
+K_MIN = 1                # never fewer speakers than this (2 with the first, absolute setting)
+K_MAX = 10               # never more speakers than this (8 with the first, absolute setting)
 MIN_SEED_S = 2.0         # pieces at least this long are clustered; shorter ones are assigned afterwards
 FRAME_CHUNK = 50_000     # frames scored at once when a merged model is scored (bounds memory)
 
@@ -247,20 +266,45 @@ class ClusteringResult:
 class AhcClusterer:
     """Groups the pieces into speakers by AHC on CLR, then builds and assigns the final speaker models."""
 
-    def __init__(self, scorer, method=METHOD, theta=THETA, k_min=K_MIN, k_max=K_MAX, min_seed_s=MIN_SEED_S):
-        """scorer: the GmmSpeakerScorer whose score() produced the scores to be clustered."""
+    def __init__(self, scorer, method=METHOD, theta=THETA, k_min=K_MIN, k_max=K_MAX, min_seed_s=MIN_SEED_S,
+                 theta_mode=THETA_MODE):
+        """scorer: the GmmSpeakerScorer whose score() produced the scores to be clustered.
+        theta_mode: "absolute" (theta is the stop threshold on CLR) or "relative" (the threshold is
+        mu + theta * sigma of the CLR over all seed pairs of the recording; see point 3 above)."""
         if method not in ("readapt", "average"):
             raise ValueError(f"method must be 'readapt' or 'average', not {method!r}")
+        if theta_mode not in ("absolute", "relative"):
+            raise ValueError(f"theta_mode must be 'absolute' or 'relative', not {theta_mode!r}")
         self.scorer = scorer
         self.method = method
         self.theta = theta
+        self.theta_mode = theta_mode
         self.k_min = k_min
         self.k_max = k_max
         self.min_seed_s = min_seed_s
 
     def settings(self) -> dict:
-        return {"method": self.method, "theta": self.theta, "k_min": self.k_min, "k_max": self.k_max,
-                "min_seed_s": self.min_seed_s, **self.scorer.settings()}
+        return {"method": self.method, "theta": self.theta, "theta_mode": self.theta_mode, "k_min": self.k_min,
+                "k_max": self.k_max, "min_seed_s": self.min_seed_s, **self.scorer.settings()}
+
+    def threshold(self, seeds: np.ndarray, scores) -> tuple[float, dict, list[str]]:
+        """Stop threshold on the merge CLR for these seeds (positions in the pieces table).
+
+        Returns (threshold, statistics for the settings, warnings). "absolute": theta itself.
+        "relative": mu + theta * sigma, the mean and standard deviation of the CLR over all seed pairs.
+        """
+        if self.theta_mode == "absolute":
+            return float(self.theta), {}, []
+        S = len(seeds)
+        clr = scores.clr.to_numpy(float)[np.ix_(seeds, seeds)]
+        clr = np.where(np.isnan(clr), clr.T, clr)             # use the other half where one is missing
+        values = clr[np.triu_indices(S, k=1)]
+        values = values[np.isfinite(values)]
+        if len(values) < 2:
+            return float(self.theta), {"pair_clr_mean": None, "pair_clr_std": None}, [
+                f"fewer than 2 finite seed-pair CLRs: no relative threshold, theta = {self.theta} used as a CLR value"]
+        mu, sigma = float(values.mean()), float(values.std())
+        return mu + self.theta * sigma, {"pair_clr_mean": mu, "pair_clr_std": sigma}, []
 
     # ---------------------------------------------------------------- merging
 
@@ -365,10 +409,14 @@ class AhcClusterer:
         # merge history and cut
         history = self._merge_readapt(seeds, frames, scores) if self.method == "readapt" \
             else self._merge_average(seeds, scores)
-        k = cut(history, self.theta, self.k_min, self.k_max, n_items=S)
-        k_theta = cut(history, self.theta, 1, max(S, 1), n_items=S)
+        threshold, pair_stats, threshold_warnings = self.threshold(seeds, scores) if S else (float(self.theta), {}, [])
+        warnings += threshold_warnings
+        k = cut(history, threshold, self.k_min, self.k_max, n_items=S)
+        k_theta = cut(history, threshold, 1, max(S, 1), n_items=S)
         if S and k != k_theta:
-            warnings.append(f"theta = {self.theta} alone gives K = {k_theta}; limited to K = {k} "
+            rule = f"theta = {self.theta}" if self.theta_mode == "absolute" else \
+                f"the relative threshold {threshold:.4f} (mean + {self.theta} x spread of the seed-pair CLRs)"
+            warnings.append(f"{rule} alone gives K = {k_theta}; limited to K = {k} "
                             f"(range {self.k_min}..{self.k_max})")
         labels = np.full(P, -1, dtype=int)
         if S:
@@ -450,7 +498,8 @@ class AhcClusterer:
         if n_neg:
             warnings.append(f"{n_neg} piece(s) fit another speaker's final model better than their own (margin < 0)")
         settings = dict(self.settings(), n_pieces=P, n_scored=len(scored), n_seeds=S,
-                        n_assigned=len(others), k=k, k_theta=k_theta, streams=stream_diag)
+                        n_assigned=len(others), threshold=threshold, **pair_stats, k=k, k_theta=k_theta,
+                        streams=stream_diag)
         return ClusteringResult(pieces=out, windows=windows, history=history, speakers=speakers, means=means,
                                 n=n_spk, F=F_spk, k=k, warnings=warnings, settings=settings, ubm=ubm,
                                 piece_scores=piece_scores)

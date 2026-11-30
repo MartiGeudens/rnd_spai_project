@@ -28,9 +28,13 @@ Saved B1 results:
     or the Oracle VAD file differ from the current ones.
 
 B2 settings:
-    --bic-lambda, --ahc-method, --ahc-theta, --k-min, --k-max and
-    --stream-mode default to the module defaults. --variant names the output
-    folder b2/<variant>/, so results of several settings are kept side by side.
+    --bic-lambda, --ahc-method, --ahc-theta, --ahc-theta-mode, --k-min,
+    --k-max and --stream-mode default to the module defaults: BIC lambda 2,
+    average linkage, stop threshold set per recording (relative, theta -0.1),
+    1-10 speakers, streams scored only. The first setting (lambda 1, readapt,
+    absolute theta 0, 2-8 speakers, streams clustered) is still available
+    through these options. --variant names the output folder b2/<variant>/,
+    so results of several settings are kept side by side.
 
 Smoke testing:
     --max-regions limits only the number of detected overlap regions sent to
@@ -38,7 +42,8 @@ Smoke testing:
     The Wiener filter still receives the complete Oracle VAD so that speech
     outside the smoke-test regions is not mistaken for noise.
     A trained overlap model and a track-specific UBM are required for a full
-    run; train the overlap detector with scripts/train_overlap.py.
+    run; train the overlap detector with scripts/train_overlap_trainset.py
+    (default model), or with scripts/train_overlap.py for --overlap-model tune.
 
 Examples:
     Full B1:
@@ -60,10 +65,16 @@ Examples:
             --max-region-duration 2 \
             --skip-wiener --stop-after b1
 
-    Other B2 settings on the saved B1 results of an earlier run:
+    Other B2 settings on the saved B1 results of an earlier run (here the
+    first setting, with the fixed stop threshold theta = 0):
         python main.py --session 20260923-2 --track D1 --ubm ubm_512.pkl \
-            --reuse-b1 --ahc-method average --variant average \
-            --stop-after b2
+            --reuse-b1 --bic-lambda 1 --ahc-method readapt \
+            --ahc-theta-mode absolute --ahc-theta 0 --k-min 2 --k-max 8 \
+            --stream-mode cluster --variant first --stop-after b2
+
+    The first overlap-detector models instead of the default one:
+        python main.py --session 20260923-2 --track D1 --ubm ubm_512.pkl \
+            --overlap-model tune
 """
 
 from __future__ import annotations
@@ -110,6 +121,7 @@ from ahc_clustering import (
     K_MIN,
     METHOD as AHC_METHOD,
     THETA as AHC_THETA,
+    THETA_MODE as AHC_THETA_MODE,
     AhcClusterer,
 )
 from bic_segmentation import LAMBDA as BIC_LAMBDA
@@ -153,12 +165,21 @@ B1_REUSE_KEYS = (
     "sample_rate",
     "skip_wiener",
     "wiener_floor",
+    "overlap_model",
     "overlap_threshold",
     "separator_model",
     "separator_context",
     "max_regions",
     "max_region_duration",
 )
+# Value of a reuse key in B1 results saved before that key existed.
+B1_REUSE_DEFAULTS = {"overlap_model": "tune"}
+
+# Overlap-detector models: "trainset" (default) = one model trained on the training set
+# (scripts/train_overlap_trainset.py); "tune" = the first models, per session (leave-one-out for
+# a tune session, all_tune otherwise; scripts/train_overlap.py).
+OVERLAP_MODEL = "trainset"
+OVERLAP_MODEL_FILES = {"tune": None, "trainset": "trainset"}
 
 MFCC_NUM_CEPS = 20
 MFCC_BATCH_FRAMES = DEFAULT_FRAME_BATCH_SIZE
@@ -263,6 +284,17 @@ def parse_args() -> argparse.Namespace:
     )
 
     parser.add_argument(
+        "--overlap-model",
+        choices=sorted(OVERLAP_MODEL_FILES),
+        default=OVERLAP_MODEL,
+        help=(
+            "trainset: one detector trained on the training set; tune: the first detector "
+            "models, trained on the tune sessions (leave-one-out for a tune session). "
+            f"Default: {OVERLAP_MODEL}."
+        ),
+    )
+
+    parser.add_argument(
         "--overlap-threshold",
         type=float,
         default=0.5,
@@ -321,7 +353,22 @@ def parse_args() -> argparse.Namespace:
         "--ahc-theta",
         type=float,
         default=AHC_THETA,
-        help=f"Clustering stop threshold on the merge score (CLR). Default: {AHC_THETA}.",
+        help=(
+            "Clustering stop threshold: a CLR value (--ahc-theta-mode absolute), or c in "
+            "mean + c * spread of the recording's seed-pair CLRs (relative). "
+            f"Default: {AHC_THETA}."
+        ),
+    )
+
+    parser.add_argument(
+        "--ahc-theta-mode",
+        choices=["absolute", "relative"],
+        default=AHC_THETA_MODE,
+        help=(
+            "absolute: --ahc-theta is the stop threshold on the merge CLR; relative: the threshold "
+            "is set per recording from its seed-pair CLRs. "
+            f"Default: {AHC_THETA_MODE}."
+        ),
     )
 
     parser.add_argument(
@@ -512,12 +559,13 @@ def detect_overlap_regions(
     speech_intervals: list[tuple[float, float]],
     session: str,
     threshold: float,
+    model_name: str = OVERLAP_MODEL,
 ) -> list[tuple[float, float]]:
     """Detect overlap from audio features, restricted to oracle-VAD speech frames."""
     if not 0.0 <= threshold <= 1.0:
         raise ValueError("--overlap-threshold must be between 0 and 1.")
 
-    model = overlap_detector.load_model(session)
+    model = overlap_detector.load_model(session, OVERLAP_MODEL_FILES[model_name])
     audio16 = resample_audio(audio, sample_rate, SAMPLE_RATE)
     features = overlap_detector.detector_features(audio16, speech_intervals)
     speech_mask = frame_mask(speech_intervals, len(features))
@@ -1095,9 +1143,10 @@ def load_b1_results(
     saved = json.loads(settings_path.read_text(encoding="utf-8"))
 
     differences = [
-        f"{key}: saved {saved.get(key)!r}, requested {expected.get(key)!r}"
+        f"{key}: saved {saved.get(key, B1_REUSE_DEFAULTS.get(key))!r}, "
+        f"requested {expected.get(key)!r}"
         for key in B1_REUSE_KEYS
-        if saved.get(key) != expected.get(key)
+        if saved.get(key, B1_REUSE_DEFAULTS.get(key)) != expected.get(key)
     ]
 
     if differences:
@@ -1192,6 +1241,7 @@ def run_b2(
     k_min: int = K_MIN,
     k_max: int = K_MAX,
     stream_mode: str = STREAM_MODE,
+    ahc_theta_mode: str = AHC_THETA_MODE,
 ) -> CandidateSet | None:
     """
     Extract one full-recording MFCC matrix, then run BIC, GMM clustering and
@@ -1291,7 +1341,8 @@ def run_b2(
 
     print_stage("B2.3 GMM SCORING AND CLUSTERING")
     start = time.perf_counter()
-    print(f"Clustering: {ahc_method}, theta {ahc_theta}, K {k_min}..{k_max}; streams: {stream_mode}")
+    print(f"Clustering: {ahc_method}, theta {ahc_theta} ({ahc_theta_mode}), K {k_min}..{k_max}; "
+          f"streams: {stream_mode}")
     scorer = GmmSpeakerScorer(load_ubm(ubm_path))
     scores = scorer.score(mfcc_x, seg_x)
     scores.save(variant_directory, "recording")
@@ -1304,6 +1355,7 @@ def run_b2(
         scorer,
         method=ahc_method,
         theta=ahc_theta,
+        theta_mode=ahc_theta_mode,
         k_min=k_min,
         k_max=k_max,
     ).cluster(mfcc_x, seg_x, scores)
@@ -1344,6 +1396,8 @@ def run_b2(
             "bic_lambda": bic_lambda,
             "ahc_method": ahc_method,
             "ahc_theta": ahc_theta,
+            "ahc_theta_mode": ahc_theta_mode,
+            "ahc_threshold": clusters.settings.get("threshold"),
             "k_min": k_min,
             "k_max": k_max,
             "timings_s": timings,
@@ -1514,6 +1568,7 @@ def main() -> None:
         "sample_rate": SAMPLE_RATE,
         "skip_wiener": args.skip_wiener,
         "wiener_floor": None if args.skip_wiener else args.wiener_floor,
+        "overlap_model": args.overlap_model,
         "overlap_threshold": args.overlap_threshold,
         "separator_model": args.model,
         "separator_context": args.separator_context,
@@ -1565,6 +1620,7 @@ def main() -> None:
             speech_intervals=speech_intervals,
             session=args.session,
             threshold=args.overlap_threshold,
+            model_name=args.overlap_model,
         )
         processing_intervals = select_processing_regions(
             intervals=overlap_intervals,
@@ -1647,6 +1703,7 @@ def main() -> None:
         k_min=args.k_min,
         k_max=args.k_max,
         stream_mode=args.stream_mode,
+        ahc_theta_mode=args.ahc_theta_mode,
     )
 
     if candidate_set is None:
