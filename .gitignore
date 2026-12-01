@@ -99,3 +99,6 @@ __pycache__/
 
 # Explanation and planning documents written with Claude (local only)
 03_Literature/Claude/
+
+# Presentations, report drafts and other deliverables (shared via the team drive)
+07_Presentation & Other deliverables/

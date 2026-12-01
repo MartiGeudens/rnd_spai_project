@@ -117,6 +117,8 @@ Goal: the agreed implementation, not the lowest DER. Do not add methods outside 
                               references.bib, IEEEtran.cls/.bst next to main.tex, figures/, docs/ (HOWTOs,
                               extra .bib/.bst); build output is gitignored. ICASSP may require its own
                               paper kit (spconf.sty) instead: not confirmed by the organisers yet.
+07_Presentation & Other deliverables/  report draft (.docx) and presentations (.pptx); gitignored,
+                              shared through the team drive
 ```
 
 Paper deadlines (EAR-1 site): system-description report Dec 22, 2026; invited 2-page papers Jan 7, 2027
