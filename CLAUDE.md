@@ -80,24 +80,40 @@ Goal: the agreed implementation, not the lowest DER. Do not add methods outside 
 
 ```
 04_Code/
-  main.py                     offline batch pipeline: overlap detection, Wiener, SepFormer,
-                              full-recording MFCC -> BIC/GMM/AHC -> assignment and tracking
+  main.py                     current pipeline (offline batch): overlap detection, Wiener, SepFormer,
+                              full-recording MFCC -> BIC/GMM/AHC -> assignment and tracking -> timeline;
+                              writes outputs/pipeline/<session>/<track>/{b1,b2,b3}/
+  Fileoder.txt                order in which main.py uses the module files below
   speechfeatureextraction.py  chunked full-recording MFCC/CMVN and separated-stream feature extraction
   bic_segmentation.py         BIC segmentation of solo speech on the recording MFCC frame grid
   wiener_filter.py            VAD-controlled adaptive Wiener filter
   sepformer_separation.py     SepFormer separation of overlap regions (SpeechBrain)
+  gmm_speaker_scoring.py      MAP-adapted GMM per piece (from the UBM), LLR and CLR scores
+  ahc_clustering.py           AHC of the pieces into speakers (average linkage, per-recording stop threshold)
+  speaker_candidates.py       candidate list for B3 (solo pieces, separated streams, gaps) with speaker scores
+  overlap_assignment.py       B3: Hungarian assignment of simultaneous streams to different speakers
+  speaker_tracking.py         B3: Viterbi smoothing with a switch penalty
+  timeline_builder.py         B3: final timeline (speaker_timeline.txt)
   src/config.py               dataset root, output paths, tune/hold-out split
   src/analysis_utils.py       TextGrid/RTTM/UEM I/O, interval tools, DER (NIST method)
   src/evaluation.py           scoring of system RTTMs per session/track, results CSV
   evaluate.py                 CLI for src/evaluation.py
-  run_pipeline.py             run the pipeline on sessions/tracks, score, log
-  diarization/                the pipeline: audio.py (16 kHz cache, Wiener cache, oracle VAD),
+  run_pipeline.py             run the first baseline pipeline (diarization/) on sessions/tracks, score, log
+  diarization/                the first baseline pipeline (main.py still uses overlap.py and features.py):
+                              audio.py (16 kHz cache, Wiener cache, oracle VAD),
                               features.py (MFCC, CMVN, windows), clustering.py (AHC),
                               resegment.py (GMM + Viterbi), overlap.py (overlap detector),
                               assign.py (2nd speaker: second-best GMM or SepFormer + Hungarian),
                               pipeline.py (Config + diarize()),
                               separate_windows.py (B1: whole recording in 2 s windows through SepFormer)
-  scripts/train_overlap.py    trains the overlap detector on the tune split
+  scripts/train_overlap_trainset.py  trains the overlap detector on the training set (default model of main.py)
+  scripts/train_overlap.py    trains the first overlap detectors on the tune split (main.py --overlap-model tune)
+  scripts/run_candidate_tests.py  runs main.py for B2 variants V0-V6 (and --through-b3), scores them into
+                              results/b2_der_results.csv, overlap_detector_der.csv or b3_der_results.csv
+  scripts/candidates_to_rttm.py, candidate_test_report.py  helpers of run_candidate_tests.py
+  scripts/clustering_diagnostics.py  purity, coverage, speaker count, solo confusion (results/clustering_diagnostics.*)
+  scripts/stopping_rule_study.py     stop rules replayed on saved merge histories (results/stopping_rule_study.*)
+  scripts/pipeline_check/     test run on one recording, BIC lambda sweep, synthetic checks
   scripts/sepformer3_demo.py  input/output demo of the 3-speaker SepFormer on one excerpt
   scripts/export_separated.py separated 2 s segments as WAV + segments.csv (outputs/separated/, input for MFCC)
   scripts/sepwin_score.py     label-based score of the windowed separation (results/sepwin_scores.csv)
@@ -108,7 +124,8 @@ Goal: the agreed implementation, not the lowest DER. Do not add methods outside 
   outputs/dataset_analysis/   reference/<track>/<session>.rttm, uem/, vad/ (gitignored;
                               ignore reference/*/ALL.rttm, it concatenates all sessions)
   outputs/systems/<name>/     system RTTMs <track>/<session>.rttm (gitignored)
-  outputs/models/overlap/     overlap detector models (gitignored)
+  outputs/models/overlap/     first overlap detector models, tune split (gitignored)
+  outputs/models/overlap_full_training/  trainset.joblib (+ .json: recordings used/excluded), default detector
   data/                       dev-set caches (gitignored): cache16k/, wiener16k/, sepformer16k/, sepwin16k/,
                               pretrained_models/ (SepFormer, downloaded by SpeechBrain)
   results/                    DER result tables (tracked)
@@ -168,16 +185,25 @@ python -m venv .venv
 Run from `04_Code/`:
 
 ```bash
-../.venv/Scripts/python.exe scripts/train_overlap.py                     # if detector models are missing
-../.venv/Scripts/python.exe main.py --session 20260908-1 --track R1 --ubm <R1-UBM-path>
+../.venv/Scripts/python.exe scripts/train_overlap_trainset.py            # if the default detector is missing
+../.venv/Scripts/python.exe main.py --session 20260908-1 --track R1 --ubm <UBM-path>
 ../.venv/Scripts/python.exe main.py --session 20260908-1 --track R1 --stop-after features
+../.venv/Scripts/python.exe scripts/run_candidate_tests.py all --ubm <UBM-path> --variants V6 --through-b3
 ../.venv/Scripts/python.exe scripts/dataset_analysis/reference.py         # rebuild reference RTTM/UEM/VAD
 ```
 
-- `main.py` requires the trained overlap model under `outputs/models/overlap/` and a track-specific
-  diagonal GMM UBM passed with `--ubm` for the full pipeline. MFCC extraction runs in frame batches;
-  its recording-level CMVN uses all frames from the Wiener-filtered recording. The same statistics
-  normalise the separated overlap streams.
+- `main.py` needs the overlap model (default `--overlap-model trainset`:
+  `outputs/models/overlap_full_training/trainset.joblib`; `--overlap-model tune` uses the first
+  tune-split models from `scripts/train_overlap.py`) and a diagonal GMM UBM passed with `--ubm`
+  (the team's `ubm_512.pkl`: 512 Gaussians, 20 MFCCs, trained on headset audio of the training set).
+  MFCC extraction runs in frame batches; its recording-level CMVN uses all frames from the
+  Wiener-filtered recording. The same statistics normalise the separated overlap streams.
+- B2 defaults (= variant V6): BIC lambda 2, average linkage, stop threshold per recording
+  (`--ahc-theta-mode relative`, theta -0.1: mean + theta x std of the seed-pair CLRs), 1-10 speakers,
+  separated streams scored only (`--stream-mode score`). The first setting (V0: lambda 1, readapt,
+  absolute theta 0, 2-8 speakers, streams clustered) is still available through the options.
+- `--reuse-b1` reuses saved B1 results (overlap regions, Wiener output, SepFormer streams) to compare
+  B2 settings on the same B1 output.
 - `--stop-after features` writes the full-recording feature matrix and CMVN statistics under
   `outputs/pipeline/<session>/<track>/b2/features/` without requiring a UBM.
 
@@ -214,7 +240,33 @@ Evaluation (system RTTMs in `<hyp-dir>/<track>/<session>.rttm`, file ID `<sessio
   references are cross-checked against pyannote.metrics. Logs to `results/der_checks.csv`.
 - Hold-out session `20260923-5` has almost no overlap in its labels (0.18 s): annotated differently.
 
-## Ablation so far (pooled DER %, dev; tune = tuned on, hold-out = never tuned on)
+## Current pipeline (main.py): ablation (pooled DER %, dev; tune = tuned on, hold-out = never tuned on)
+
+Rows 1-5 include B1 (Wiener, overlap detector at 0.5, SepFormer) and are scored on the B2 candidate
+list (clustering label per candidate); row 6 runs through B3. Sources: `results/b2_der_results.csv`
+(V-variants), `results/overlap_detector_der.csv`, `results/b3_der_results.csv`, row 0 from
+`results/der_results.csv`. Reports: `results/b2_test_report.md`, `overlap_detector.md`,
+`clustering_diagnostics.md`, `stopping_rule_study.md`.
+
+| Row | System | Tune D1 | Tune R1 | Hold-out D1 | Hold-out R1 |
+| --- | --- | --- | --- | --- | --- |
+| 0 | Oracle VAD as one speaker | 51.5 | 51.5 | 50.0 | 49.9 |
+| 1 | V0: B1 + B2 first setting (lambda 1, readapt, theta 0, 2-8 spk, streams clustered) | 44.9 | 46.4 | 37.5 | 41.6 |
+| 2 | V2: + average linkage, BIC lambda 2 | 40.5 | 43.3 | 35.1 | 41.6 |
+| 3 | V3: + streams scored only | 38.8 | 41.0 | 34.6 | 41.4 |
+| 4 | V6: + stop threshold per recording (theta -0.1), 1-10 spk | 40.9 | 39.8 | 18.3 | 11.5 |
+| 5 | V6 + overlap detector trained on the training set | 38.2 | 38.4 | 14.8 | 9.6 |
+| 6 | + B3 (Hungarian, Viterbi): full system (`b3_V6_ovl_trainset_t050`) | 37.6 | 37.9 | 13.3 | 9.0 |
+| diag | V4: V2 with the reference speaker count (not valid) | 43.1 | 47.4 | 18.3 | 11.1 |
+
+Full system pooled over all 7 dev sessions: D1 29.0 %, R1 27.7 %. Tune error is mostly miss (20.3 %,
+undetected overlap) and confusion (16.3-16.9 %); false alarm < 1 %. With a fixed threshold the
+clustering stopped at 2 speakers almost everywhere; the per-recording threshold fixes the hold-out
+speaker count. The training-set detector marks about half as much overlap as the tune-split one
+(fewer false alarms and less confusion); lower thresholds (0.35, 0.25) raised DER. R1 is not worse
+than D1 (equal on tune, lower on hold-out, mainly 20260923-1).
+
+## First baseline (run_pipeline.py, diarization/): ablation (pooled DER %, dev)
 
 | Row | System | Tune D1 | Tune R1 | Hold-out D1 | Hold-out R1 |
 | --- | --- | --- | --- | --- | --- |
@@ -245,7 +297,9 @@ comparison, only in windows flagged by the overlap detector). Segments are not l
 First 5 min of 20260924-5: separation gain +0.06 (D1) / +0.16 (R1); the energy rule gets the segment
 count right in only 55–64 % of the windows ("always one" baseline 48 %). Hop 0.5 s: same scores;
 1 s windows: no gain on D1. Raw outputs cached in `data/sepwin16k/` (~15 MB per 5 min per track).
-The training set is online-only in OneDrive; the detector is therefore trained on the tune split.
+The first detector was trained on the tune split because the training set was online-only in OneDrive;
+the current default detector is trained on 95 of 112 training recordings (`scripts/train_overlap_trainset.py`,
+recordings with misaligned or chunked annotation excluded, 1000 iterations; see `results/overlap_detector.md`).
 Pretrained model used: SepFormer `speechbrain/sepformer-whamr16k` (SpeechBrain; cite Subakan et al.,
 "Attention is all you need in speech separation", ICASSP 2021); 3-speaker demo: `speechbrain/sepformer-wsj03mix`
 (8 kHz, same citation).
