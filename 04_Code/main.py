@@ -36,6 +36,20 @@ B2 settings:
     through these options. --variant names the output folder b2/<variant>/,
     so results of several settings are kept side by side.
 
+Evaluation set:
+    --eval-root reads the evaluation-set layout instead of session folders:
+    EAR1_Test_<track>_audio/<session>.wav and the oracle VAD table
+    EAR1_Test_oracle_vad/<track>/oracle_vad.tsv (columns session_id, start_s,
+    end_s). Each row of that table is one speech turn with the name removed,
+    so rows overlap where people talk at the same time.
+
+Overlap source:
+    --overlap-source detector (default) finds the overlap regions with the
+    trained overlap detector. --overlap-source vad takes them from the oracle
+    VAD instead: wherever two or more VAD rows (evaluation table) or speaker
+    tiers (TextGrid) are active at the same time. The speech regions are the
+    union of the rows in both cases.
+
 Smoke testing:
     --max-regions limits only the number of detected overlap regions sent to
     SepFormer. --max-region-duration clips only those selected regions.
@@ -94,7 +108,9 @@ import numpy as np
 import soundfile as sf
 
 from src.analysis_utils import (
+    count_profile,
     find_file,
+    merge,
     read_textgrid,
     session_dir,
     speaker_intervals,
@@ -165,6 +181,7 @@ B1_REUSE_KEYS = (
     "sample_rate",
     "skip_wiener",
     "wiener_floor",
+    "overlap_source",
     "overlap_model",
     "overlap_threshold",
     "separator_model",
@@ -173,7 +190,17 @@ B1_REUSE_KEYS = (
     "max_region_duration",
 )
 # Value of a reuse key in B1 results saved before that key existed.
-B1_REUSE_DEFAULTS = {"overlap_model": "tune"}
+B1_REUSE_DEFAULTS = {"overlap_model": "tune", "overlap_source": "detector"}
+
+# Where the overlap regions come from: "detector" (the trained overlap detector) or "vad" (two or
+# more oracle-VAD rows active at the same time).
+OVERLAP_SOURCE = "detector"
+OVERLAP_SOURCES = ("detector", "vad")
+
+# Evaluation-set layout (--eval-root).
+EVAL_AUDIO_FOLDER = "EAR1_Test_{track}_audio"
+EVAL_VAD_FOLDER = "EAR1_Test_oracle_vad"
+EVAL_VAD_FILE = "oracle_vad.tsv"
 
 # Overlap-detector models: "trainset" (default) = one model trained on the training set
 # (scripts/train_overlap_trainset.py); "tune" = the first models, per session (leave-one-out for
@@ -211,6 +238,16 @@ def parse_args() -> argparse.Namespace:
         help=(
             "Dataset root. Default: EAR1_DATASET_ROOT "
             "or the value in src/config.py."
+        ),
+    )
+
+    parser.add_argument(
+        "--eval-root",
+        type=Path,
+        default=None,
+        help=(
+            "Evaluation-set folder (EAR1_Test_<track>_audio/<session>.wav and "
+            "EAR1_Test_oracle_vad/<track>/oracle_vad.tsv). Replaces --data-root."
         ),
     )
 
@@ -281,6 +318,17 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=None,
         help="Track-specific diagonal GMM UBM file required for B2 scoring.",
+    )
+
+    parser.add_argument(
+        "--overlap-source",
+        choices=OVERLAP_SOURCES,
+        default=OVERLAP_SOURCE,
+        help=(
+            "detector: overlap regions from the trained overlap detector; vad: wherever two "
+            "or more oracle-VAD rows (or TextGrid speaker tiers) are active at once. "
+            f"Default: {OVERLAP_SOURCE}."
+        ),
     )
 
     parser.add_argument(
@@ -500,25 +548,87 @@ def select_processing_regions(
 # Input and Oracle VAD
 # =============================================================================
 
-def load_oracle_vad(
-    textgrid_path: Path,
+def load_vad_rows(
+    vad_path: Path,
+    session: str,
     recording_duration: float,
 ) -> list[tuple[float, float]]:
     """
-    Load Oracle VAD as the union of all speaker tiers.
+    Oracle-VAD rows of one recording, clipped to the recording, not merged.
+
+    Evaluation table (.tsv): the rows of this session, one per speech turn.
+    TextGrid: the merged speech intervals of each speaker tier, names removed.
+    Rows overlap where two or more people talk at the same time.
+    """
+    if not vad_path.is_file():
+        raise FileNotFoundError(
+            f"Oracle VAD file not found:\n{vad_path}"
+        )
+
+    if vad_path.suffix.lower() == ".tsv":
+        rows = []
+        with vad_path.open(encoding="utf-8", newline="") as input_file:
+            for row in csv.DictReader(input_file, delimiter="\t"):
+                if row["session_id"].strip() == session:
+                    rows.append((float(row["start_s"]), float(row["end_s"])))
+    else:
+        rows = [
+            interval
+            for intervals in speaker_intervals(read_textgrid(vad_path)).values()
+            for interval in intervals
+        ]
+
+    clipped = [
+        (max(0.0, float(start)), min(recording_duration, float(end)))
+        for start, end in rows
+    ]
+    return sorted(
+        (start, end) for start, end in clipped if end > start
+    )
+
+
+def vad_overlap_regions(
+    vad_rows: list[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """Overlap regions from the oracle VAD: wherever two or more rows are active at once."""
+    bounds, counts = count_profile(
+        {index: [row] for index, row in enumerate(vad_rows)}
+    )
+    return merge(
+        (float(bounds[i]), float(bounds[i + 1]))
+        for i in range(len(counts))
+        if counts[i] >= 2
+    )
+
+
+def load_oracle_vad(
+    textgrid_path: Path,
+    recording_duration: float,
+    session: str | None = None,
+) -> list[tuple[float, float]]:
+    """
+    Load Oracle VAD as the union of all speaker tiers (TextGrid) or of all
+    rows of the session (evaluation table, .tsv; needs the session).
 
     Speaker identities are removed. Intervals are clipped to the recording.
     """
     if not textgrid_path.is_file():
         raise FileNotFoundError(
-            f"Oracle VAD TextGrid not found:\n{textgrid_path}"
+            f"Oracle VAD file not found:\n{textgrid_path}"
         )
 
-    intervals = union(
-        speaker_intervals(
-            read_textgrid(textgrid_path)
+    if textgrid_path.suffix.lower() == ".tsv":
+        if session is None:
+            raise ValueError("an oracle VAD table (.tsv) needs the session id")
+        intervals = merge(
+            load_vad_rows(textgrid_path, session, recording_duration)
         )
-    )
+    else:
+        intervals = union(
+            speaker_intervals(
+                read_textgrid(textgrid_path)
+            )
+        )
 
     validated: list[tuple[float, float]] = []
 
@@ -582,8 +692,17 @@ def session_paths(
     data_root: Path,
     session: str,
     track: str,
+    eval_root: Path | None = None,
 ) -> tuple[Path, Path]:
-    """Audio file and Oracle VAD TextGrid of one recording."""
+    """Audio file and Oracle VAD file (TextGrid, or the evaluation table) of one recording."""
+
+    if eval_root is not None:
+        audio_folder = eval_root / EVAL_AUDIO_FOLDER.format(track=track)
+        audio_path = (
+            find_file(audio_folder, session, ".wav")
+            or audio_folder / f"{session}.wav"
+        )
+        return audio_path, eval_root / EVAL_VAD_FOLDER / track / EVAL_VAD_FILE
 
     folder = session_dir(
         data_root,
@@ -607,6 +726,7 @@ def load_session_input(
     data_root: Path,
     session: str,
     track: str,
+    eval_root: Path | None = None,
 ) -> tuple[
     np.ndarray,
     int,
@@ -625,6 +745,7 @@ def load_session_input(
         data_root,
         session,
         track,
+        eval_root,
     )
 
     if not audio_path.is_file():
@@ -665,6 +786,7 @@ def load_session_input(
     vad_intervals = load_oracle_vad(
         textgrid_path=vad_path,
         recording_duration=recording_duration,
+        session=session,
     )
 
     return (
@@ -1551,11 +1673,12 @@ def main() -> None:
         args.data_root,
         args.session,
         args.track,
+        args.eval_root,
     )
 
     if not vad_path.is_file():
         raise FileNotFoundError(
-            f"Oracle VAD TextGrid not found:\n{vad_path}"
+            f"Oracle VAD file not found:\n{vad_path}"
         )
 
     # Settings a saved B1 result must match before --reuse-b1 may use it.
@@ -1568,6 +1691,7 @@ def main() -> None:
         "sample_rate": SAMPLE_RATE,
         "skip_wiener": args.skip_wiener,
         "wiener_floor": None if args.skip_wiener else args.wiener_floor,
+        "overlap_source": args.overlap_source,
         "overlap_model": args.overlap_model,
         "overlap_threshold": args.overlap_threshold,
         "separator_model": args.model,
@@ -1592,6 +1716,7 @@ def main() -> None:
         speech_intervals = load_oracle_vad(
             textgrid_path=vad_path,
             recording_duration=len(b1_result["enhanced_audio"]) / SAMPLE_RATE,
+            session=args.session,
         )
         b1_result["speech_intervals"] = speech_intervals
         b1_timings = b1_saved.get("timings_s", {})
@@ -1609,19 +1734,33 @@ def main() -> None:
             data_root=args.data_root,
             session=args.session,
             track=args.track,
+            eval_root=args.eval_root,
         )
 
         load_seconds = round(time.perf_counter() - start, 2)
         start = time.perf_counter()
 
-        overlap_intervals = detect_overlap_regions(
-            audio=audio,
-            sample_rate=sample_rate,
-            speech_intervals=speech_intervals,
-            session=args.session,
-            threshold=args.overlap_threshold,
-            model_name=args.overlap_model,
-        )
+        if args.overlap_source == "vad":
+            overlap_intervals = vad_overlap_regions(
+                load_vad_rows(
+                    vad_path,
+                    args.session,
+                    audio.size / sample_rate,
+                )
+            )
+            print(
+                "Overlap regions taken from the oracle VAD "
+                "(two or more rows active)."
+            )
+        else:
+            overlap_intervals = detect_overlap_regions(
+                audio=audio,
+                sample_rate=sample_rate,
+                speech_intervals=speech_intervals,
+                session=args.session,
+                threshold=args.overlap_threshold,
+                model_name=args.overlap_model,
+            )
         processing_intervals = select_processing_regions(
             intervals=overlap_intervals,
             max_regions=args.max_regions,

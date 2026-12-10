@@ -1,0 +1,45 @@
+{
+  "winner": "vad",
+  "overlap_source": "vad",
+  "speaker_count": "estimate",
+  "verdicts": {
+    "count": {
+      "adopted": false,
+      "tune_gain_pts": {
+        "D1": 0.64888723291444,
+        "R1": 1.0466012588727835
+      },
+      "holdout_loss_pts": {
+        "D1": 0.010961449625613184,
+        "R1": -0.3914712576994077
+      },
+      "mean_tune_der": 36.8938575862646
+    },
+    "vad": {
+      "adopted": true,
+      "tune_gain_pts": {
+        "D1": 5.262707613820339,
+        "R1": 7.932018000301319
+      },
+      "holdout_loss_pts": {
+        "D1": -1.0314724097702879,
+        "R1": 0.14090874642960216
+      },
+      "mean_tune_der": 31.14423902509738
+    },
+    "vad_count": {
+      "adopted": true,
+      "tune_gain_pts": {
+        "D1": 2.221263667760539,
+        "R1": 2.224731036165565
+      },
+      "holdout_loss_pts": {
+        "D1": -1.2073775775718172,
+        "R1": -0.18627550900408885
+      },
+      "mean_tune_der": 35.51860448019516
+    }
+  },
+  "rule": "tune DER at least 1 point below frozen on both tracks, hold-out not more than 1 point above frozen on either track; lowest mean tune DER wins",
+  "written": "2026-12-10 03:12:37"
+}
