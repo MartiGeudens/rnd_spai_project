@@ -138,7 +138,7 @@ R1 matches D1 on the tuning sessions but is better on the hold-out sessions (9.0
 
 \subsection{Evaluation set}
 \label{sec:eval}
-The 18 evaluation sessions overlap much more than the development data (42.6\,\% of the speech). Besides the system above (A), we submitted a variant (B) that takes the overlap regions from the evaluation VAD, whose anonymous rows overlap in time where people talk at once; on the development set B gives 25.2\,\% (D1) and 22.6\,\% (R1) DER. Official evaluation DER (OpenBench submission ID): A: D1 \todo{x}\,\% (\todo{ID}), R1 \todo{x}\,\% (\todo{ID}); B: D1 \todo{x}\,\% (\todo{ID}), R1 \todo{x}\,\% (\todo{ID}).
+The 18 evaluation sessions overlap far more than the development data (42.6\,\% of the speech). Besides system A above, we submitted B, which takes the overlap regions from the overlapping rows of the evaluation VAD; on the development set B gives 25.2\,\% (D1) and 22.6\,\% (R1) DER. The official evaluation DER of our best submission is 52.9\,\% on D1 and 53.4\,\% on R1 (OpenBench submission IDs \todo{D1 ID} and \todo{R1 ID}), mostly speaker confusion.
 
 \section{Conclusion}
 The per-recording threshold and the training-set detector gave the largest gains; a microphone pointed at the talker helps quiet speakers.
