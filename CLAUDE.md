@@ -40,7 +40,9 @@ Root: `<home>/OneDrive - KU Leuven/Gus Hoebrechts's files - Full Dataset` (see "
 
 - Allowed input: array audio (D1 or R1) + oracle VAD = **union of all TextGrid tiers** (speech
   incl. overlap, no speaker identity, no overlap information). Speaker identities from the
-  TextGrids are for scoring only. Overlap must be detected from the audio.
+  TextGrids are for scoring only. On dev, overlap must be detected from the audio. The
+  evaluation oracle VAD (a .tsv of anonymous speech turns) overlaps where people talk at once; the team
+  uses those overlapping rows as overlap regions (submitted system B_vad, `--overlap-source vad`).
 - Not allowed: close-talk audio (`A/`), video, trajectories, eval labels.
 - Public pretrained models are allowed (must be cited).
 
