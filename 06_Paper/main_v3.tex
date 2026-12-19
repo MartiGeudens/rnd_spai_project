@@ -1,0 +1,168 @@
+\documentclass[conference]{IEEEtran}
+% Paper of team "The Guess Who('s talking)" for the ICASSP 2027 EAR-1 challenge, task ESD-ON.
+% Copy of main_v2.tex with the evaluation-set results added (abstract, Task and Data, Setup, Section "Evaluation set", Conclusion); main_v2.tex is kept unchanged for comparison.
+% Red \todo{...} marks text that still has to be written (results are being run).
+% Build: pdflatex main_v3, bibtex main_v3, pdflatex main_v3 (twice); output main_v3.pdf
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{url}
+\Urlmuskip=0mu plus 1mu\relax % let URLs stretch, so reference lines with long URLs are not underfull
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+
+\begin{document}
+
+\title{A Modular Signal-Processing Pipeline for Speaker Diarization with Oracle Voice Activity on Fixed and Moving Microphones}
+
+\author{\IEEEauthorblockN{Gus Hoebrechts, Vinolia Saju, Marti Geudens, Jonathan Van de Velde}
+\IEEEauthorblockA{\textit{Faculty of Engineering Technology, Group T Leuven Campus} \\
+\textit{KU Leuven}, Leuven, Belgium}
+}
+
+\maketitle
+
+\begin{abstract}
+We describe our system for the ESD-ON task of the EAR-1 challenge: diarization of real conversations from one fixed or moving far-field microphone, given oracle voice activity. A gradient-boosting detector finds overlapped speech, a Wiener filter removes background noise, and a pretrained SepFormer splits each overlap region into two streams. Speakers are modelled with MFCCs, BIC segmentation and MAP-adapted Gaussian mixture models and grouped by agglomerative clustering; Hungarian assignment and Viterbi decoding produce the final labels. On the development set the system reaches 29.0\,\% and 27.7\,\% diarization error rate on the fixed and moving tracks, and 13.3\,\% and 9.0\,\% on the sessions not used for tuning. The moving microphone is better where its carrier points it at the talker, which raises the signal-to-noise ratio by 10 to 20\,dB. On the evaluation set, whose labels are not released, the number of speakers found is within one of the organizers' count in 19 of 36 recordings and more often too high than too low.
+\end{abstract}
+
+\begin{IEEEkeywords}
+speaker diarization, overlapped speech, speech separation, GMM-UBM, moving microphone
+\end{IEEEkeywords}
+
+\section{Introduction}
+Speaker diarization finds out who spoke when in a recording. Most current systems use deep neural networks, either speaker embeddings followed by clustering or end-to-end models that output speaker activity directly~\cite{park2022review}. The EAR-1 challenge~\cite{ear1} asks for diarization of real conversations with up to eight participants, recorded by a fixed far-field microphone (D1) and by a microphone carried by a person walking through the room (R1). In the ESD-ON task the oracle voice activity is given, so the system has to tell the speakers apart, also when they speak at the same time. Our system is built from classical blocks that can each be checked on their own and runs on a CPU; its only neural model is a public separation network applied to overlap regions.
+
+\section{Task and Data}
+The system receives one single-channel recording (D1 for the fixed track, R1 for the moving track) and the oracle voice activity, which is the union of all speakers' annotated speech and carries no speaker identities or overlap information. Close-talk headset recordings may be used for training only.
+
+The data contain 56 training and 7 development sessions of real conversations with 2 to 8 speakers, recorded at 48\,kHz. Someone speaks during about 84\,\% of each recording. During 24.8\,\% of this speech time two or more people talk at once, and during 5.4\,\% three or more. Counting each active speaker separately, as the DER does, 57\,\% of the speaker time is solo speech, 30\,\% is shared with one other speaker and 13\,\% with two or more. The development sessions overlap less than the training sessions (16.7 vs.\ 25.8\,\% of the speech time). R1 records about 9\,dB quieter than D1 and picks up tones and footsteps. Its median signal-to-noise ratio (SNR) over all sessions is about the same as that of D1, but in some sessions it is up to 20\,dB higher (Section~\ref{sec:mics}). We choose all settings on four development sessions (tune) and never tune on the other three (hold-out). The evaluation set has 18 sessions with 5 to 7 speakers each and no released labels (Section~\ref{sec:eval}). The diarization error rate (DER) is computed with no collar and with overlap scored, against each track's own annotation.
+
+\section{System Description}
+Fig.~\ref{fig:pipeline} shows the pipeline. All audio is resampled to 16\,kHz and processed offline, and each block finishes the whole recording before the next one starts.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    node distance=2.5mm and 3mm,
+    blk/.style={draw, rounded corners=1pt, align=center, font=\scriptsize, minimum height=6.5mm, inner sep=2pt},
+    grp/.style={draw, dashed, gray, rounded corners=2pt, inner sep=2.5pt},
+    lab/.style={font=\scriptsize\bfseries, gray},
+    >={Latex[length=1.4mm]}]
+  \node[blk] (in) {D1 or R1\\+ oracle VAD};
+  \node[blk, right=of in, yshift=4.5mm] (ovl) {Overlap\\detector};
+  \node[blk, right=of in, yshift=-4.5mm] (wf) {Wiener\\filter};
+  \node[blk, right=of ovl, yshift=-4.5mm] (sep) {SepFormer\\(overlap only)};
+  \node[blk, anchor=north] (feat) at ([yshift=-8mm]in |- wf.south) {MFCC\\+ CMVN};
+  \node[blk, right=of feat] (bic) {BIC\\segmentation};
+  \node[blk, right=of bic] (gmm) {GMM-UBM\\+ AHC};
+  \node[blk, below=8mm of feat] (hun) {Hungarian\\assignment};
+  \node[blk, right=of hun] (vit) {Viterbi\\smoothing};
+  \node[blk, right=of vit] (rttm) {RTTM};
+  \draw[->] (in) -- (ovl); \draw[->] (in) -- (wf);
+  \draw[->] (ovl) -- (sep); \draw[->] (wf) -- (sep);
+  \draw[->] (feat) -- (bic); \draw[->] (bic) -- (gmm);
+  \draw[->] (hun) -- (vit); \draw[->] (vit) -- (rttm);
+  \node[grp, fit=(in)(ovl)(wf)(sep)] (b1) {};
+  \node[grp, fit=(feat)(bic)(gmm)] (b2) {};
+  \node[grp, fit=(hun)(vit)(rttm)] (b3) {};
+  \node[lab, anchor=west] at (b1.east) {B1};
+  \node[lab, anchor=west] at (b2.east) {B2};
+  \node[lab, anchor=west] at (b3.east) {B3};
+  \draw[->] (b1.south) -- (b1.south |- b2.north);
+  \draw[->] (b2.south) -- (b2.south |- b3.north);
+\end{tikzpicture}
+\caption{Overview of the system. B1: front end; B2: speaker modelling and clustering; B3: assignment, smoothing and output.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Front end (B1)}
+For overlap detection we compute, for every 10\,ms frame of the unfiltered audio, 20 MFCCs with their first and second derivatives, normalised over the speech of the recording, and their mean and standard deviation over $\pm$0.25\,s (180 features). A gradient-boosting classifier~\cite{pedregosa2011sklearn}, with frames of two or more reference speakers as targets, gives the overlap probability of every speech frame. It is trained on 95 of the 112 training recordings (33.3\,h of speech, D1 and R1 together); we left out recordings whose annotation is not aligned with the audio or is cut into long chunks. The training set shares no speakers with the development set. We median-filter the probability over 0.2\,s, threshold it at 0.5 and remove regions shorter than 0.2\,s.
+
+An adaptive short-time Wiener filter (32\,ms frames, 75\,\% overlap) estimates the noise power spectrum $\hat N(f)$ recursively in the frames that the oracle VAD marks as silent. With $\hat S(f)$ the smoothed observed power minus $\hat N(f)$, the gain is
+\begin{equation}
+G(f) = \max\!\left(\frac{\hat S(f)}{\hat S(f)+\hat N(f)},\; G_{\min}\right),
+\end{equation}
+with $G_{\min}=0.3$, because $G_{\min}=0.1$ distorted the speech. Filtering before the separator gives cleaner audio to every later block, and the filter runs once instead of once per stream.
+
+Each detected overlap region, extended by 0.5\,s of context, is separated by the pretrained \texttt{sepformer-whamr16k} model~\cite{subakan2021sepformer,ravanelli2021speechbrain,hf_sepformer}, which was trained on noisy and reverberant two-speaker mixtures (WHAMR!~\cite{maciejewski2020whamr}) and works at 16\,kHz. Three or more people talk during only 5.4\,\% of the speech time, so giving at most two speakers per frame costs at least 5.0\,\% DER over all sessions and 2.2\,\% on the development set. A three-speaker model also barely separated our recordings, so we separate into two streams.
+
+\subsection{Speaker modelling and clustering (B2)}
+\textit{Features.} MFCCs (20\,ms frames, 10\,ms hop, 20 coefficients) are normalised with the mean and variance of the whole filtered recording; the separated streams use the same statistics. BIC and the speaker models leave out $c_0$, which mainly follows the distance to the microphone.
+
+\textit{BIC segmentation.} The speech outside the detected overlap is cut into 1.5\,s windows with a 0.75\,s hop. A speaker change is placed between two neighbouring windows where two diagonal Gaussians fit their frames better than one according to the Bayesian information criterion (BIC)~\cite{chen1998bic} (penalty weight $\lambda=2$); when neighbouring pairs pass together, only the pair with the largest BIC difference is kept. Each continuous stretch of solo speech is cut at these changes into \emph{pieces}, each assumed to hold one speaker; all later steps work on these pieces.
+
+\textit{GMM-UBM speaker models.} A speaker is described by a Gaussian mixture model (GMM) of its MFCC frames. The evaluation speakers are unknown, so only a universal background model (UBM), a GMM of speech in general, is trained in advance: 512 diagonal Gaussians, trained on headset recordings of the training sessions. The GMM of each BIC piece is derived from the UBM by maximum a posteriori (MAP) adaptation of the means~\cite{reynolds2000gmmubm,fabien_gmmubm}. With $n_k$ the soft count of the piece's frames that the UBM assigns to Gaussian $k$ and $\bar{\mathbf{x}}_k$ their weighted mean, the adapted mean is
+\begin{equation}
+\boldsymbol{\mu}_k' = \alpha_k\,\bar{\mathbf{x}}_k + (1-\alpha_k)\,\boldsymbol{\mu}_k, \qquad \alpha_k = \frac{n_k}{n_k+r},
+\end{equation}
+with relevance factor $r=16$; the weights and variances stay those of the UBM. A Gaussian that sees many frames of the piece moves towards them, and one that sees few keeps the UBM mean, so short pieces give models close to the UBM. Two pieces $i$ and $j$ are compared with the cross likelihood ratio~\cite{zhu2005combining}
+\begin{equation}
+\mathrm{CLR}(i,j) = \mathrm{LLR}(X_i \mid \mathcal{M}_j) + \mathrm{LLR}(X_j \mid \mathcal{M}_i),
+\end{equation}
+where $X_i$ are the frames of piece $i$, $\mathcal{M}_i$ is its adapted GMM, and LLR is the average per-frame log-likelihood ratio between an adapted GMM and the UBM, computed with the five UBM Gaussians that score highest for each frame~\cite{reynolds2000gmmubm}.
+
+\textit{Clustering (AHC).} Agglomerative hierarchical clustering with average linkage starts from the pieces of at least 2\,s and merges the pair of clusters with the highest mean CLR. The CLR level differs between recordings, so a fixed stop threshold chosen on the tuning sessions gave only 2 to 4 speakers on the hold-out sessions. We therefore set the threshold per recording to $\mu + \theta\sigma$, with $\mu$ and $\sigma$ the mean and standard deviation of the CLR over all seed pairs, in the spirit of z-norm~\cite{auckenthaler2000}. $\theta=-0.1$ was chosen on the tuning sessions by the error in the number of speakers, because the tuning DER hardly reacts to it, and the number of speakers is kept between 1 and 10. The GMM of each final speaker is MAP-adapted from the UBM on the frames of its cluster. The shorter pieces go to the speaker whose GMM gives them the highest LLR, and each speaker GMM is then adapted once more on all of that speaker's pieces. These speaker GMMs also score the separated streams in B3.
+
+\subsection{Assignment and smoothing (B3)}
+Every solo piece and every separated stream receives a score for each speaker; the streams are not clustered but scored against the final speaker models. The Hungarian algorithm~\cite{kuhn1955hungarian} gives the two streams of an overlap region to two different speakers, choosing the pair with the highest total score. Viterbi decoding~\cite{viterbi1967} then finds the most likely speaker sequence over time: a speaker costs the gap between its score and the best score of the piece, the speaker chosen by the Hungarian step gets 0.1 off this cost, and every speaker change costs 0.25. Neighbouring intervals of the same speaker are merged, and the result is written as an RTTM file.
+
+\section{Experiments}
+\subsection{Setup}
+The system is written in Python with scikit-learn~\cite{pedregosa2011sklearn} and SpeechBrain~\cite{ravanelli2021speechbrain}. Our DER implementation follows the NIST method and was checked against pyannote.metrics. We add the blocks one at a time and report the pooled DER after each step. On a laptop CPU the system needs about half the duration of a recording, 87\,\% of it in SepFormer; with SepFormer on the laptop GPU a 25\,min recording takes 2 to 3.5\,min, with the same output.
+
+\subsection{Results}
+Table~\ref{tab:results} gives the DER after each step; rows 1 to 5 include B1 and are scored after B2. Pooled over all seven development sessions the full system reaches 29.0\,\% (D1) and 27.7\,\% (R1). On the tuning sessions missed speech (20.3\,\%) and confusion (16.3 to 16.9\,\%) make up almost all of the error.
+
+\begin{table}[t]
+\caption{DER (\%) on the development set, pooled per track. Tune: sessions used to choose settings; hold-out: never used for tuning. Row 1: clusters re-adapted after every merge, $\lambda=1$, streams clustered; rows 1--4 use a detector trained on the tuning sessions (leave one session out).}
+\label{tab:results}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{Tune} & \multicolumn{2}{c}{Hold-out} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+System & D1 & R1 & D1 & R1 \\
+\midrule
+0. All speech as one speaker & 51.5 & 51.5 & 50.0 & 49.9 \\
+1. B1 + B2, fixed threshold, 2 to 8 spk. & 44.9 & 46.4 & 37.5 & 41.6 \\
+2. + average linkage, $\lambda=2$ & 40.5 & 43.3 & 35.1 & 41.6 \\
+3. + streams scored, not clustered & 38.8 & 41.0 & 34.6 & 41.4 \\
+4. + threshold per recording & 40.9 & 39.8 & 18.3 & 11.5 \\
+5. + detector trained on training set & 38.2 & 38.4 & 14.8 & 9.6 \\
+6. + Hungarian and Viterbi (B3) & \textbf{37.6} & \textbf{37.9} & \textbf{13.3} & \textbf{9.0} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Discussion}
+With a fixed threshold the clustering stopped at two speakers in almost every recording, while the hold-out sessions have four to seven; the per-recording threshold cut their DER from 34.6 to 18.3\,\% (D1) and from 41.4 to 11.5\,\% (R1). The detector trained on the training set marks about half as much speech as overlap, which lowered false alarms and confusion on both tracks and both session groups; a lower threshold (0.25) raised the tuning DER to 47.3\,\% (D1), because most extra frames hold one speaker and SepFormer then adds a second one.
+
+The remaining errors are missed overlap, since the detector finds only 22 to 23\,\% of the overlap frames, and confusion, since MFCC-based GMMs separate speakers only moderately. A UBM trained on D1 and R1 audio, 128 Gaussians, a smaller relevance factor and pitch as a second speaker score did not lower the tuning DER. BIC has little to find: the oracle voice activity already cuts the speech at every pause, so almost every change left in the solo speech is a second voice in a missed overlap (only 22 direct turns in the 14 recordings). It finds 29\,\% of these changes and separates them from the rest only slightly better than chance (AUC 0.61, where 0.5 is chance), yet it raises the share of a piece's speaker time held by its main speaker from 73.7 to 79.6\,\% on the tuning sessions.
+
+The organizers' DiariZen baseline (31.2\,\% D1, 33.7\,\% R1) uses no oracle voice activity and is scored over the whole recording, so it is not directly comparable.
+
+\subsection{Fixed and moving microphone}
+\label{sec:mics}
+R1 matches D1 on the tuning sessions but is better on the hold-out sessions (9.0 vs.\ 13.3\,\%). The SNR of the speech regions, measured against the pauses within $\pm$15\,s, explains this. In four sessions the median SNR of R1 is 10 to 20\,dB above that of D1, and the videos show the carrier pointing R1 at the person talking; in the other three it is within 0.6\,dB, and R1 moves without following the talker. All three hold-out sessions are in the first group, but only one tuning session is. Over the seven sessions the R1 minus D1 DER difference follows the SNR gain (Spearman $\rho=-0.89$, $p=0.012$). On the hold-out sessions R1 lowers only the confusion (8.9 to 4.5\,\%, missed speech 4.1 and 4.2\,\%). Of this, 3.4 points come from two quiet speakers with little speech (118 and 24\,s), who are near the noise level on D1 ($-1.2$ and 2.9\,dB) and get no cluster of their own there, but keep one on R1 (11.1 and 21.3\,dB). On the tuning sessions missed overlap dominates and is the same on both tracks. A moving microphone therefore helps when it is pointed at the talker. With seven sessions this is an observation, and the SNR alone cannot tell a closer talker from a quieter position.
+
+\subsection{Evaluation set}
+\label{sec:eval}
+We ran the full system (row 6) unchanged on the 18 evaluation sessions of each track. Someone speaks during 94\,\% of these recordings (7.1\,h of speech on D1, 6.9\,h on R1), against 84\,\% in the training and development data. The R1 recording of session 20261120-3 lasts only 8.9\,min, against 25\,min on D1. The labels are not released, so we can only compare the number of speakers found with the count the organizers give per session. The system finds the right number in 3 of the 18 recordings on D1 and 5 on R1, and comes within one speaker in 9 and 10. It finds too many speakers more often than too few (10 against 5 recordings on D1, 8 against 5 on R1), up to 10 where 5 people talk. The mean absolute error is 1.9 (D1) and 1.8 (R1) speakers, against 1.3 for the clustering on the development set. The detector marks 17.3\,\% (D1) and 11.2\,\% (R1) of the evaluation speech as overlap, about twice its share on the tuning sessions (8 and 7\,\%), so the evaluation sessions probably overlap at least as much as the tuning sessions.
+
+\section{Conclusion}
+A pipeline of classical blocks with one pretrained separation network reaches 29.0\,\% (D1) and 27.7\,\% (R1) DER on the development set. The per-recording clustering threshold and the training-set overlap detector gave the largest gains, and the moving microphone helps where it is pointed at the talker, mainly by keeping quiet speakers apart. On the evaluation set the clustering usually finds too many speakers, so the per-recording stop threshold needs another look. Better overlap recall and more discriminative speaker features are the next steps.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
