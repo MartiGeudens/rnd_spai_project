@@ -137,6 +137,10 @@ Goal: the agreed implementation, not the lowest DER. Do not add methods outside 
   icassp/                     system-description report: main_v2.tex shortened to 2 pages in the ICASSP 2027 paper kit (organisers' guidelines,
                               13 Dec 2026): system_report.tex + spconf.sty, references.bib, IEEEtran.bst; 2 pages + refs.
                               Build here: pdflatex, bibtex, pdflatex x2. Red \todo marks = info still needed from the team.
+08_Inference_Package/         EAR-1 review (organisers' mail 16 Dec 2026): README.md (package README: setup, commands,
+                              runtime), build_package.py (assembles code + ubm_512.pkl + trainset.joblib into a ZIP;
+                              needs --ubm), make_submission.py (OpenBench ZIP with format checks),
+                              SUBMISSION_RECORDS.md (IDs, scores, team info, compliance; [brackets] to fill in)
 07_Presentation & Other deliverables/  report draft (.docx) and presentations (.pptx); gitignored,
                               shared through the team drive
 ```
