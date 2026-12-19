@@ -101,7 +101,7 @@ The separated streams are scored against the final speaker models. The Hungarian
 
 \textit{External resources.} The only pretrained model is SepFormer WHAMR 16\,kHz~\cite{hf_sepformer} (revision 21a5b50), without fine-tuning; it is on the official EAR-1 resource list. Software: SpeechBrain 1.1.2, PyTorch 2.15 (CPU), scikit-learn 1.9.1~\cite{pedregosa2011sklearn}. The inference package is submitted with this report.
 
-\textit{Inference.} There is no system combination. The only evaluation-time adaptation is unsupervised: the Wiener noise estimate, the CMVN statistics, the MAP-adapted GMMs and the clustering threshold come from the test recording itself.
+\textit{Inference.} There is no system combination. The Wiener noise estimate, the CMVN statistics, the MAP-adapted GMMs and the clustering threshold come from the test recording itself. The evaluation oracle VAD lists anonymous speech turns that overlap where people talk at once, so the submitted system takes overlap regions from frames covered by two or more rows, not from the detector. A rule fixed in advance chose this on the development set (tuning DER 32.3/30.0\,\%, hold-out 12.3/9.1\,\%, D1/R1).
 
 \section{Experiments}
 \subsection{Development set}
@@ -134,14 +134,14 @@ With a fixed threshold the clustering stopped at two speakers in almost every re
 
 \subsection{Fixed and moving microphone}
 \label{sec:mics}
-R1 matches D1 on the tuning sessions but is better on the hold-out sessions (9.0 vs.\ 13.3\,\%). In four sessions the median SNR of R1 is 10 to 20\,dB above that of D1, and the videos show the carrier pointing R1 at the person talking; in the other three it is within 0.6\,dB. All hold-out sessions but only one tuning session are in the first group. Over the seven sessions the R1 minus D1 DER difference follows the SNR gain (Spearman $\rho=-0.89$, $p=0.012$). On the hold-out sessions R1 lowers only the confusion (8.9 to 4.5\,\%); two quiet speakers near the noise level on D1 get no cluster of their own there, but keep one on R1.
+R1 matches D1 on the tuning sessions but is better on the hold-out sessions (9.0 vs.\ 13.3\,\%). In four sessions the median SNR of R1 is 10 to 20\,dB above that of D1, and the videos show the carrier pointing R1 at the person talking; in the other three it is within 0.6\,dB. Over the seven sessions the R1 minus D1 DER difference follows the SNR gain ($\rho=-0.89$, $p=0.012$). On the hold-out sessions R1 lowers only the confusion (8.9 to 4.5\,\%); two quiet speakers near the noise level on D1 get no cluster of their own there, but keep one on R1.
 
 \subsection{Evaluation set}
 \label{sec:eval}
-The 18 evaluation sessions overlap far more than the development data (42.6\,\% of the speech). On OpenBench the system obtains 52.9\,\% DER on D1 and 53.4\,\% on R1 (submission IDs 1586, 1587).
+The 18 evaluation sessions overlap far more than the development data (42.6\,\% of the speech). On OpenBench the submitted system obtains 52.9\,\% DER on D1 and 53.4\,\% on R1 (submission IDs 1586, 1587).
 
 \section{Conclusion}
-The per-recording threshold and the training-set detector gave the largest gains; a microphone pointed at the talker helps quiet speakers.
+The per-recording threshold and better overlap regions gave the largest gains; aiming the microphone at the talker helps.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}

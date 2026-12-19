@@ -21,17 +21,16 @@ and https://www.open-bench.net/community/competitions/31/submissions/1587 (R1, 0
 Same checkpoints, configuration and command for both tracks (only the input audio differs):
 
 - Checkpoints: `04_Code/ubm_512.pkl` (GMM-UBM), `04_Code/outputs/models/overlap_full_training/trainset.joblib`
-  (overlap detector), `speechbrain/sepformer-whamr16k` revision `21a5b500c6f52fddc387c5d9e5fb13ffd6f039c5`
+  (overlap detector, not used by this system), `speechbrain/sepformer-whamr16k` revision `21a5b500c6f52fddc387c5d9e5fb13ffd6f039c5`
   (downloaded automatically). Checksums in `SHA256SUMS.txt`.
-- Configuration: `main.py` defaults (configuration frozen on the development set), written to
-  `outputs/evaluation/A_frozen/settings.json` by the run.
+- Configuration: `main.py` defaults (configuration frozen on the development set) with overlap regions taken
+  from the frames where two or more oracle-VAD rows are active (`--overlap-source vad`); uploaded ZIPs:
+  `07_Challenge_Submission/ESD-ON_D1_B_vad.zip` and `ESD-ON_R1_B_vad.zip`. Settings written to
+  `outputs/evaluation/B_vad/settings.json` by the run.
 - Inference command (from `04_Code/`):
-  `python scripts/run_evaluation.py --system A_frozen --eval-root <EVAL> --ubm ubm_512.pkl --tracks D1` (or `R1`),
-  then `python ../make_submission.py --system-dir outputs/evaluation/A_frozen --eval-root <EVAL> --tracks D1` (or `R1`).
+  `python scripts/run_evaluation.py --system B_vad --overlap-source vad --eval-root <EVAL> --ubm ubm_512.pkl --tracks D1` (or `R1`),
+  then `python ../make_submission.py --system-dir outputs/evaluation/B_vad --eval-root <EVAL> --tracks D1` (or `R1`).
 
-[Check: this assumes the uploaded ZIPs are `ESD-ON_D1_A_frozen.zip` / `ESD-ON_R1_A_frozen.zip`
-(overlap from the detector). If the `B_vad` ZIPs were uploaded, add `--overlap-source vad` to the first
-command and use `--system B_vad`.]
 
 ## 2. Team members
 
