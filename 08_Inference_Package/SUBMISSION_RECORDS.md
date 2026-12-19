@@ -37,10 +37,10 @@ command and use `--system B_vad`.]
 
 | Name | Affiliation | Department / programme | E-mail |
 | --- | --- | --- | --- |
-| Gus Hoebrechts | KU Leuven | Faculty of Engineering Technology, Group T Leuven Campus | [e-mail] |
-| Vinolia Saju | KU Leuven | Faculty of Engineering Technology, Group T Leuven Campus | [e-mail] |
-| Marti Geudens | KU Leuven | Faculty of Engineering Technology, Group T Leuven Campus | [e-mail] |
-| Jonathan Van de Velde | KU Leuven | Faculty of Engineering Technology, Group T Leuven Campus | [e-mail] |
+| Gus Hoebrechts | KU Leuven | Faculty of Engineering Technology, Group T Leuven Campus | gus.hoebrechts@student.kuleuven.be |
+| Vinolia Saju | KU Leuven | Faculty of Engineering Technology, Group T Leuven Campus | vinolia.saju@student.kuleuven.be |
+| Marti Geudens | KU Leuven | Faculty of Engineering Technology, Group T Leuven Campus | marti.geudens@student.kuleuven.be |
+| Jonathan Van de Velde | KU Leuven | Faculty of Engineering Technology, Group T Leuven Campus | jonathan.vandevelde@student.kuleuven.be |
 
 Changes since registration: [none / describe].
 
