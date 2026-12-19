@@ -5,15 +5,18 @@ Reply to the organisers' mail of 16 December 2026 by **22 December 2026, 23:59 A
 the report (`06_Paper/icassp/system_report.pdf`), the inference package (ZIP made by
 `08_Inference_Package/build_package.py`, or a download link) and the text below.
 
-Fields in [brackets] still have to be filled in. Submission IDs: OpenBench, competition 31, **My Submissions**
-(account that uploaded the results).
+Fields in [brackets] still have to be filled in. The submission IDs are the numbers in the result-page links
+under **My Submissions** (OpenBench shows no field labelled "Submission ID").
 
 ## 1. Submission records
 
 | Team | Task / track | Submission ID | Metric | Score |
 | --- | --- | --- | --- | --- |
-| The Guess Who('s talking) | ESD-ON / D1 | [ID] | DER | 52.945 % |
-| The Guess Who('s talking) | ESD-ON / R1 | [ID] | DER | 53.4169 % |
+| The Guess Who('s talking) | ESD-ON / D1 | 1586 | DER | 52.945 % |
+| The Guess Who('s talking) | ESD-ON / R1 | 1587 | DER | 53.4169 % |
+
+Result pages: https://www.open-bench.net/community/competitions/31/submissions/1586 (D1, submitted 15 Dec 2026 05:33 AoE)
+and https://www.open-bench.net/community/competitions/31/submissions/1587 (R1, 05:34 AoE); both scored on all 18 meetings.
 
 Same checkpoints, configuration and command for both tracks (only the input audio differs):
 

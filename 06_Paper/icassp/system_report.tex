@@ -99,7 +99,7 @@ The separated streams are scored against the final speaker models. The Hungarian
 \section{Resources and settings}
 \textit{Training data.} Only EAR-1 data are used. The UBM is trained on the headset recordings of the training sessions. The overlap detector is trained on D1 and R1 of 95 of the 112 training recordings (33.3\,h of speech); recordings with misaligned or chunked annotation were left out.
 
-\textit{External resources.} The only pretrained model is SepFormer WHAMR 16\,kHz~\cite{hf_sepformer} (revision 21a5b50), without fine-tuning; it is on the official EAR-1 resource list. Software: SpeechBrain 1.1.2, PyTorch 2.15 (CPU), scikit-learn 1.9.1~\cite{pedregosa2011sklearn}. Inference package: \todo{repository/commit}.
+\textit{External resources.} The only pretrained model is SepFormer WHAMR 16\,kHz~\cite{hf_sepformer} (revision 21a5b50), without fine-tuning; it is on the official EAR-1 resource list. Software: SpeechBrain 1.1.2, PyTorch 2.15 (CPU), scikit-learn 1.9.1~\cite{pedregosa2011sklearn}. The inference package is submitted with this report.
 
 \textit{Inference.} There is no system combination. The only evaluation-time adaptation is unsupervised: the Wiener noise estimate, the CMVN statistics, the MAP-adapted GMMs and the clustering threshold come from the test recording itself.
 
@@ -138,7 +138,7 @@ R1 matches D1 on the tuning sessions but is better on the hold-out sessions (9.0
 
 \subsection{Evaluation set}
 \label{sec:eval}
-The 18 evaluation sessions overlap far more than the development data (42.6\,\% of the speech). On OpenBench the system obtains 52.9\,\% DER on D1 and 53.4\,\% on R1 (submission IDs \todo{D1 ID} and \todo{R1 ID}).
+The 18 evaluation sessions overlap far more than the development data (42.6\,\% of the speech). On OpenBench the system obtains 52.9\,\% DER on D1 and 53.4\,\% on R1 (submission IDs 1586, 1587).
 
 \section{Conclusion}
 The per-recording threshold and the training-set detector gave the largest gains; a microphone pointed at the talker helps quiet speakers.
