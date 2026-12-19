@@ -134,7 +134,7 @@ Goal: the agreed implementation, not the lowest DER. Do not add methods outside 
                               references.bib, IEEEtran.cls/.bst next to main.tex, figures/, docs/ (HOWTOs,
                               extra .bib/.bst); build output is gitignored. ICASSP may require its own
                               paper kit (spconf.sty) instead: not confirmed by the organisers yet.
-  icassp/                     system-description report in the ICASSP 2027 paper-kit format (organisers' guidelines,
+  icassp/                     system-description report: main_v2.tex shortened to 2 pages in the ICASSP 2027 paper kit (organisers' guidelines,
                               13 Dec 2026): system_report.tex + spconf.sty, references.bib, IEEEtran.bst; 2 pages + refs.
                               Build here: pdflatex, bibtex, pdflatex x2. Red \todo marks = info still needed from the team.
 07_Presentation & Other deliverables/  report draft (.docx) and presentations (.pptx); gitignored,

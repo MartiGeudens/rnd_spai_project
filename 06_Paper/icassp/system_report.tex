@@ -1,12 +1,11 @@
 % System-description report of team "The Guess Who('s talking)" for the ICASSP 2027 EAR-1 challenge, task ESD-ON.
-% Written in the ICASSP 2027 paper-kit format (spconf.sty, two-page paper) following the organisers'
-% report guidelines (forwarded by V. Lorenzoni, 13 Dec 2026):
-%   1. overall system architecture and main methods
-%   2. training data, pretrained models and other external resources (exact versions, citations)
-%   3. training and inference settings, incl. system combination or evaluation-time adaptation
-%   4. results for the relevant tasks and tracks, with the main findings
-%   + OpenBench submission IDs, tasks and tracks; consistent with the submitted inference package.
-% The earlier drafts (../main.tex, ../main_v2.tex) are kept unchanged.
+% Shortened version of ../main_v2.tex (V. Saju) in the ICASSP 2027 paper-kit format (spconf.sty), two pages
+% plus references, following the organisers' report guidelines (mail of 13 Dec 2026):
+%   architecture and methods; training data, pretrained models and external resources (exact versions,
+%   citations); training and inference settings (system combination, evaluation-time adaptation);
+%   results per task and track; OpenBench submission IDs; consistent with the submitted inference package.
+% Text is taken from main_v2.tex and only shortened; added: Section 3 (resources and settings) and the
+% evaluation-set results (from 04_Code/docs/evaluation_results.md). main.tex and main_v2.tex are unchanged.
 % Red \todo{...} marks information that still has to come from the team.
 % Build (from this folder): pdflatex system_report, bibtex system_report, pdflatex system_report (twice).
 % Bibliography style: IEEEtran.bst (copied from ../); the paper kit's IEEEbib.bst can replace it 1:1.
@@ -22,31 +21,28 @@
 \usetikzlibrary{positioning,arrows.meta,fit}
 
 \newcommand{\todo}[1]{\textcolor{red}{[#1]}}
-\def\x{{\mathbf x}}
 
-\title{The Guess Who('s talking) system for EAR-1 ESD-ON: GMM-UBM speaker clustering with overlap separation on fixed and moving microphones}
+\title{A modular signal-processing pipeline for speaker diarization with oracle voice activity on fixed and moving microphones}
 
 \name{Gus Hoebrechts, Vinolia Saju, Marti Geudens, Jonathan Van de Velde}
-\address{KU Leuven, Faculty of Engineering Technology, Group T Leuven Campus, Leuven, Belgium}
+\address{Faculty of Engineering Technology, Group T Leuven Campus, KU Leuven, Leuven, Belgium}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-We describe our submissions to EAR-1 ESD-ON, speaker diarization with oracle voice activity on a fixed (D1) and a moving (R1) microphone. The CPU-based pipeline combines a Wiener filter, overlap regions from a gradient-boosting detector or from the oracle VAD, a pretrained SepFormer that splits each overlap region into two streams, MFCC GMM-UBM speaker models with BIC segmentation and agglomerative clustering, and Hungarian assignment with Viterbi smoothing. It reaches 25.2\,\% (D1) and 22.6\,\% (R1) DER on the development set and \todo{x}\,\% and \todo{x}\,\% on the evaluation set. Missed overlapped speech is the largest error, and the moving microphone helps when it is pointed at the talker.
+We describe our system for the ESD-ON task of the EAR-1 challenge: diarization of real conversations from one fixed or moving far-field microphone, given oracle voice activity. A gradient-boosting detector finds overlapped speech, a Wiener filter removes background noise, and a pretrained SepFormer splits each overlap region into two streams. Speakers are modelled with MFCCs, BIC segmentation and MAP-adapted GMMs and grouped by agglomerative clustering; Hungarian assignment and Viterbi decoding give the final labels. On the development set the system reaches 29.0\,\% and 27.7\,\% diarization error rate on the fixed and moving tracks, and 13.3\,\% and 9.0\,\% on the sessions not used for tuning. The moving microphone is better where it is pointed at the talker.
 \end{abstract}
 
-\begin{keywords}
-speaker diarization, overlapped speech, speech separation, GMM-UBM, moving microphone
-\end{keywords}
+\section{Introduction and task}
+The EAR-1 challenge~\cite{ear1} asks for diarization of real conversations recorded by a fixed far-field microphone (D1) and by a microphone carried by a person walking through the room (R1). In the ESD-ON task the system receives one single-channel recording and the oracle voice activity, which carries no speaker identities. Our system is built from classical blocks and runs on a CPU; its only neural model is a public separation network. We submitted it to both tracks on OpenBench (competition 31; Section~\ref{sec:eval}).
 
-\section{Introduction and submissions}
-\label{sec:intro}
-EAR-1~\cite{ear1} records real multi-party conversations in Mandarin with a fixed far-field microphone (D1) and a microphone carried by a person who points it at the strongest source (R1). In ESD-ON the system receives one single-channel recording and the oracle voice activity (VAD) without speaker identities, and is scored by the diarization error rate (DER, no collar, overlap scored). Our pipeline consists of classical blocks that can each be checked on their own; its only neural network is a pretrained separator, and it uses no speaker embeddings. We submitted two systems per track to OpenBench (competition 31, Table~\ref{tab:res}) that differ only in where the overlap regions come from (Section~\ref{sec:infer}).
+The data contain 56 training and 7 development sessions with 2 to 8 speakers. During 24.8\,\% of the speech two or more people talk at once, and during 5.4\,\% three or more. We choose all settings on four development sessions (tune) and never tune on the other three (hold-out). The diarization error rate (DER) is computed with no collar and with overlap scored.
 
-\section{System architecture and methods}
-\label{sec:system}
-Fig.~\ref{fig:pipeline} shows the pipeline; audio is resampled to 16\,kHz and each recording is processed offline. \begin{figure}[t]
+\section{System Description}
+Fig.~\ref{fig:pipeline} shows the pipeline. All audio is resampled to 16\,kHz and processed offline.
+
+\begin{figure}[t]
 \centering
 \begin{tikzpicture}[
     node distance=2mm and 2.5mm,
@@ -55,12 +51,12 @@ Fig.~\ref{fig:pipeline} shows the pipeline; audio is resampled to 16\,kHz and ea
     lab/.style={font=\scriptsize\bfseries, gray},
     >={Latex[length=1.3mm]}]
   \node[blk] (in) {D1 or R1\\+ oracle VAD};
-  \node[blk, right=of in, yshift=4mm] (ovl) {Overlap: detector (A)\\or VAD rows (B)};
-  \node[blk, right=of in, yshift=-4mm] (wf) {Wiener filter};
+  \node[blk, right=of in, yshift=4mm] (ovl) {Overlap\\detector};
+  \node[blk, right=of in, yshift=-4mm] (wf) {Wiener\\filter};
   \node[blk, right=of ovl, yshift=-4mm] (sep) {SepFormer\\(overlap only)};
   \node[blk, anchor=north west] (feat) at ([yshift=-7mm]in.south west) {MFCC\\+ CMVN};
   \node[blk, right=of feat] (bic) {BIC\\segmentation};
-  \node[blk, right=of bic] (gmm) {MAP GMM-UBM\\+ CLR AHC};
+  \node[blk, right=of bic] (gmm) {GMM-UBM\\+ AHC};
   \node[blk, below=6mm of feat.south west, anchor=north west] (hun) {Hungarian\\assignment};
   \node[blk, right=of hun] (vit) {Viterbi\\smoothing};
   \node[blk, right=of vit] (rttm) {RTTM};
@@ -77,59 +73,75 @@ Fig.~\ref{fig:pipeline} shows the pipeline; audio is resampled to 16\,kHz and ea
   \draw[->] ([xshift=-8mm]b1.south) -- ([xshift=-8mm]b1.south |- b2.north);
   \draw[->] ([xshift=-8mm]b2.south) -- ([xshift=-8mm]b2.south |- b3.north);
 \end{tikzpicture}
-\caption{System overview. B1: front end; B2: speaker modelling and clustering; B3: assignment, smoothing and output.}
+\caption{Overview of the system. B1: front end; B2: speaker modelling and clustering; B3: assignment, smoothing and output.}
 \label{fig:pipeline}
 \end{figure}
 
-\textbf{Front end (B1).} A short-time Wiener filter (32\,ms frames, 75\,\% overlap) estimates the noise spectrum recursively in the gaps of the oracle VAD and applies the gain $G(f)=\max\{\hat S/(\hat S+\hat N),\,G_{\min}\}$ with $G_{\min}=0.3$. Overlap regions are either detected (system A) or read from the VAD (system B, Section~\ref{sec:infer}). The detector is a gradient-boosting classifier~\cite{pedregosa2011sklearn} on 180 features per 10\,ms frame (mean and standard deviation over $\pm0.25$\,s of 20 MFCCs with $\Delta$ and $\Delta\Delta$). Its posterior is median-filtered over 0.2\,s and thresholded at 0.5, and regions shorter than 0.2\,s are removed. Each overlap region, with 0.5\,s of context, is split into two streams by SepFormer~\cite{subakan2021sepformer}. A three-speaker SepFormer barely separated our recordings, so the system gives at most two speakers per frame.
+\subsection{Front end (B1)}
+For overlap detection we compute, for every 10\,ms frame of the unfiltered audio, 20 MFCCs with their first and second derivatives and their mean and standard deviation over $\pm$0.25\,s (180 features). A gradient-boosting classifier~\cite{pedregosa2011sklearn}, with frames of two or more reference speakers as targets, gives the overlap probability of every speech frame. We median-filter the probability over 0.2\,s, threshold it at 0.5 and remove regions shorter than 0.2\,s.
 
-\textbf{Speaker modelling and clustering (B2).} MFCCs (20\,ms frames, 10\,ms hop, $c_1$--$c_{19}$) are normalised with the statistics of the whole filtered recording; the separated streams use the same statistics. The solo speech (speech minus overlap) is cut into 1.5\,s windows with 0.75\,s hop, and a speaker change is placed where the Bayesian information criterion~\cite{chen1998bic} ($\lambda=2$) prefers two diagonal Gaussians over one, giving \emph{pieces} of one assumed speaker. Each piece gets a GMM by MAP adaptation of the means of a universal background model (UBM)~\cite{reynolds2000gmmubm}, $\boldsymbol\mu_k'=\alpha_k\bar{\x}_k+(1-\alpha_k)\boldsymbol\mu_k$, $\alpha_k=n_k/(n_k+16)$. Pieces are compared with the cross likelihood ratio $\mathrm{CLR}(i,j)=\mathrm{LLR}(X_i|\mathcal M_j)+\mathrm{LLR}(X_j|\mathcal M_i)$~\cite{zhu2005combining}, the LLR against the UBM using the top-5 Gaussians per frame. Average-linkage agglomerative clustering starts from the pieces of at least 2\,s and stops at a threshold set per recording, $\mu+\theta\sigma$ of the CLRs of all seed pairs ($\theta=-0.1$, 1 to 10 speakers), in the spirit of z-norm~\cite{auckenthaler2000}. Shorter pieces join the best-scoring speaker, whose GMM is then re-adapted on all its pieces.
+An adaptive short-time Wiener filter (32\,ms frames, 75\,\% overlap) estimates the noise power spectrum $\hat N(f)$ in the frames that the oracle VAD marks as silent. With $\hat S(f)$ the smoothed observed power minus $\hat N(f)$, the gain is $G(f)=\max\{\hat S/(\hat S+\hat N),\,G_{\min}\}$ with $G_{\min}=0.3$, because $G_{\min}=0.1$ distorted the speech.
 
-\textbf{Assignment and smoothing (B3).} The separated streams are not clustered but scored against the speaker GMMs. The Hungarian algorithm~\cite{kuhn1955hungarian} gives the two streams of an overlap region to two different speakers. Viterbi decoding~\cite{viterbi1967} over the pieces then picks the speaker sequence: the cost of a speaker is its score gap to the best speaker, minus 0.1 for the Hungarian choice, and each speaker change costs 0.25. The result is written as RTTM.
+Each detected overlap region, extended by 0.5\,s of context, is separated by the pretrained \texttt{sepformer-whamr16k} model~\cite{subakan2021sepformer,ravanelli2021speechbrain,hf_sepformer}, trained on noisy and reverberant two-speaker mixtures (WHAMR!~\cite{maciejewski2020whamr}). A three-speaker model barely separated our recordings, so we separate into two streams.
 
-\section{Training data and external resources}
-\label{sec:resources}
-\textbf{Data.} Only EAR-1 training and development data are used; no external datasets. The UBM (512 diagonal Gaussians, 19 MFCCs, EM with scikit-learn) is trained on the close-talk headset recordings of the training sessions, which the rules allow as training material. The overlap detector is trained on D1 and R1 of 95 of the 112 training recordings (33.3\,h of speech, targets: frames with two or more annotated speakers); 17 recordings with misaligned or coarsely chunked annotation were left out. All other settings were chosen on four development sessions (tune); the other three (hold-out: 20260923-1/-5, 20260924-2) were never used for tuning.
+\subsection{Speaker modelling and clustering (B2)}
+\textit{Features.} MFCCs (20\,ms frames, 10\,ms hop, 20 coefficients) are normalised with the mean and variance of the whole filtered recording, also for the separated streams; $c_0$, which mainly follows the distance to the microphone, is left out.
 
-\textbf{Pretrained model.} SpeechBrain SepFormer WHAMR 16\,kHz (\texttt{speechbrain/sepformer-whamr16k}, revision \todo{hash})~\cite{subakan2021sepformer,ravanelli2021speechbrain,hf_sepformer}, trained on WHAMR!~\cite{maciejewski2020whamr}, used without fine-tuning; it is on the official EAR-1 list of declared resources.
+\textit{BIC segmentation.} The speech outside the detected overlap is cut into 1.5\,s windows with a 0.75\,s hop. A speaker change is placed between two neighbouring windows where two diagonal Gaussians fit their frames better than one according to the Bayesian information criterion (BIC)~\cite{chen1998bic} ($\lambda=2$). Each stretch of solo speech is cut at these changes into \emph{pieces}, each assumed to hold one speaker.
 
-\textbf{Software.} Python 3.11, SpeechBrain 1.1.2, PyTorch 2.15 (CPU), scikit-learn 1.9.1, librosa. Inference package: \todo{repository/commit of the package submitted for review}.
+\textit{GMM-UBM speaker models.} A universal background model (UBM) of 512 diagonal Gaussians is trained in advance. The GMM of each piece is derived from the UBM by MAP adaptation of the means~\cite{reynolds2000gmmubm}: $\boldsymbol{\mu}_k' = \alpha_k\bar{\mathbf{x}}_k + (1-\alpha_k)\boldsymbol{\mu}_k$, $\alpha_k = n_k/(n_k+r)$, with $n_k$ the soft count of the piece's frames in Gaussian $k$, $\bar{\mathbf{x}}_k$ their weighted mean and $r=16$. Two pieces are compared with the cross likelihood ratio~\cite{zhu2005combining} $\mathrm{CLR}(i,j) = \mathrm{LLR}(X_i \mid \mathcal{M}_j) + \mathrm{LLR}(X_j \mid \mathcal{M}_i)$, where LLR is the average per-frame log-likelihood ratio between an adapted GMM and the UBM (top-5 Gaussians).
 
-\section{Training and inference settings}
-\label{sec:infer}
-Only the UBM and the overlap detector are trained (Section~\ref{sec:resources}). There is no system combination. The only evaluation-time adaptation is unsupervised and per recording: the noise estimate of the Wiener filter, the CMVN statistics, the MAP-adapted speaker GMMs and the clustering threshold all come from the test recording itself. The speaker count given with the evaluation data is not used.
+\textit{Clustering (AHC).} Agglomerative clustering with average linkage starts from the pieces of at least 2\,s and merges the pair of clusters with the highest mean CLR. The CLR level differs between recordings, so we set the threshold per recording to $\mu + \theta\sigma$ of the CLR over all seed pairs, in the spirit of z-norm~\cite{auckenthaler2000}, with $\theta=-0.1$ and 1 to 10 speakers. Shorter pieces go to the speaker whose GMM gives them the highest LLR, and each speaker GMM is adapted once more on all its pieces.
 
-\textbf{System A (detector)} is the configuration frozen on the development set. \textbf{System B (VAD rows)} differs only in the overlap regions. The evaluation VAD lists speech turns as separate, anonymous rows that overlap in time where people talk at once, so frames covered by two or more rows are taken as overlap regions. The rows carry no identities, so labelling remains the task of B2 and B3. On development data the same rows are the TextGrid intervals without names. Before the second evaluation run we fixed a rule: adopt a change only if it lowers the tune DER by at least 1 point on both tracks and raises the hold-out DER by at most 1 point. B met it; the given speaker count did not. The system runs in about half real time on a laptop CPU.
+\subsection{Assignment and smoothing (B3)}
+The separated streams are scored against the final speaker models. The Hungarian algorithm~\cite{kuhn1955hungarian} gives the two streams of an overlap region to two different speakers. Viterbi decoding~\cite{viterbi1967} then finds the most likely speaker sequence, with the score gap to the best speaker as cost (0.1 less for the Hungarian choice) and 0.25 per speaker change.
 
-\section{Results}
-\label{sec:results}
-Table~\ref{tab:res} gives the pooled DER. One label for all speech gives 51.5\,\% (tune) and 50.0\,\% (hold-out). The largest gains in development came from the per-recording clustering threshold (hold-out 34.6$\to$18.3\,\% D1, 41.4$\to$11.5\,\% R1; a fixed threshold stopped at two speakers almost everywhere) and from training the detector on the training set (tune 40.9$\to$38.2\,\% D1). On the tune sessions B cuts missed speech by a third or more (20.3$\to$13.8\,\% D1, 12.0\,\% R1) and false alarm to zero, while confusion rises by 1 to 2 points.
+\section{Resources and settings}
+\textit{Training data.} Only EAR-1 data are used. The UBM is trained on the headset recordings of the training sessions. The overlap detector is trained on D1 and R1 of 95 of the 112 training recordings (33.3\,h of speech); recordings with misaligned or chunked annotation were left out.
+
+\textit{External resources.} The only pretrained model is SepFormer WHAMR 16\,kHz~\cite{hf_sepformer} (revision \todo{hash}), without fine-tuning; it is on the official EAR-1 resource list. Software: SpeechBrain 1.1.2, PyTorch 2.15 (CPU), scikit-learn 1.9.1~\cite{pedregosa2011sklearn}. Inference package: \todo{repository/commit}.
+
+\textit{Inference.} There is no system combination. The only evaluation-time adaptation is unsupervised: the Wiener noise estimate, the CMVN statistics, the MAP-adapted GMMs and the clustering threshold come from the test recording itself.
+
+\section{Experiments}
+\subsection{Development set}
+Table~\ref{tab:results} gives the pooled DER after each step (rows 1--5 scored after B2). Over all seven sessions the full system reaches 29.0\,\% (D1) and 27.7\,\% (R1).
 
 \begin{table}[t]
-\caption{Pooled DER (\%). Dev: development set. Eval: OpenBench submission ID and official DER, plus our reference-free measurement: exact missed speech and DER lower bound (miss + false alarm + a lower bound on confusion; false alarm is 0.7\,\% for A and 0 for B).}
-\label{tab:res}
+\caption{DER (\%) on the development set, pooled per track. Rows 1--4 use a detector trained on the tuning sessions.}
+\label{tab:results}
 \centering
 \footnotesize
-\setlength{\tabcolsep}{2.5pt}
-\begin{tabular}{@{}llccc|cccc@{}}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccc@{}}
 \toprule
- & & \multicolumn{3}{c|}{Dev} & \multicolumn{4}{c}{Eval} \\
-Sys. & Track & Tune & Hold & All & ID & DER & Miss & DER\,$\ge$ \\
+ & \multicolumn{2}{c}{Tune} & \multicolumn{2}{c}{Hold-out} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+System & D1 & R1 & D1 & R1 \\
 \midrule
-A & D1 & 37.5 & 13.3 & 29.0 & \todo{ID} & \todo{x} & 32.8 & 37.4 \\
-B & D1 & 32.3 & 12.3 & \textbf{25.2} & \todo{ID} & \todo{x} & 26.4 & 29.4 \\
-A & R1 & 37.9 & 9.0  & 27.7 & \todo{ID} & \todo{x} & 33.7 & 37.9 \\
-B & R1 & 30.0 & 9.1  & \textbf{22.6} & \todo{ID} & \todo{x} & 21.4 & 24.8 \\
+0. All speech as one speaker & 51.5 & 51.5 & 50.0 & 49.9 \\
+1. B1 + B2, fixed threshold, 2--8 spk. & 44.9 & 46.4 & 37.5 & 41.6 \\
+2. + average linkage, $\lambda=2$ & 40.5 & 43.3 & 35.1 & 41.6 \\
+3. + streams scored, not clustered & 38.8 & 41.0 & 34.6 & 41.4 \\
+4. + threshold per recording & 40.9 & 39.8 & 18.3 & 11.5 \\
+5. + detector trained on training set & 38.2 & 38.4 & 14.8 & 9.6 \\
+6. + Hungarian and Viterbi (B3) & \textbf{37.6} & \textbf{37.9} & \textbf{13.3} & \textbf{9.0} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-The 18 evaluation sessions (5 to 7 speakers, about 25\,min each) are almost continuous speech and overlap far more than the development data (42.6\,\% of the speech, against about 25\,\%), so with at most two labels per frame at least 8.6\,\% of the speaker time is missed. Missed speech can be measured without the reference (the number of active VAD rows is the number of speakers). B's miss stays far above 8.6\,\%, because B3 keeps two labels on only 35\,\% (D1) and 54\,\% (R1) of the overlap time. B finds the given speaker count within one in only 8 to 9 of 18 recordings.
+With a fixed threshold the clustering stopped at two speakers in almost every recording, while the hold-out sessions have four to seven; the per-recording threshold cut their DER from 34.6 to 18.3\,\% (D1) and from 41.4 to 11.5\,\% (R1). The detector trained on the training set marks half as much overlap, which lowered false alarms and confusion. The remaining tuning errors are missed overlap (20.3\,\%), since the detector finds only 22 to 23\,\% of the overlap frames, and confusion, since MFCC-based GMMs separate speakers only moderately.
 
-\textbf{Fixed vs.\ moving microphone.} R1 is never worse than D1; on the development hold-out sessions it is better (9.0 vs.\ 13.3\,\% for A), only through lower confusion. In four development sessions the median speech SNR of R1 is 10 to 20\,dB above that of D1, and the video shows the carrier pointing R1 at the talker; in the other three both are within 0.6\,dB. The R1$-$D1 DER difference follows this SNR gain (Spearman $\rho=-0.89$, $p=0.012$, 7 sessions), and two quiet speakers get their own cluster only on R1. On the evaluation set, with the same overlap regions on both tracks, B misses less speech on R1 (21.4 vs.\ 26.4\,\%), since more separated R1 streams survive B3.
+\subsection{Fixed and moving microphone}
+\label{sec:mics}
+R1 matches D1 on the tuning sessions but is better on the hold-out sessions (9.0 vs.\ 13.3\,\%). In four sessions the median SNR of R1 is 10 to 20\,dB above that of D1, and the videos show the carrier pointing R1 at the person talking; in the other three it is within 0.6\,dB. All hold-out sessions but only one tuning session are in the first group. Over the seven sessions the R1 minus D1 DER difference follows the SNR gain (Spearman $\rho=-0.89$, $p=0.012$). On the hold-out sessions R1 lowers only the confusion (8.9 to 4.5\,\%); two quiet speakers near the noise level on D1 get no cluster of their own there, but keep one on R1.
+
+\subsection{Evaluation set}
+\label{sec:eval}
+The 18 evaluation sessions overlap much more than the development data (42.6\,\% of the speech). Besides the system above (A), we submitted a variant (B) that takes the overlap regions from the evaluation VAD, whose anonymous rows overlap in time where people talk at once; on the development set B gives 25.2\,\% (D1) and 22.6\,\% (R1) DER. Official evaluation DER (OpenBench submission ID): A: D1 \todo{x}\,\% (\todo{ID}), R1 \todo{x}\,\% (\todo{ID}); B: D1 \todo{x}\,\% (\todo{ID}), R1 \todo{x}\,\% (\todo{ID}).
 
 \section{Conclusion}
-A classical GMM-UBM pipeline with one pretrained separator reaches 25.2/22.6\,\% (D1/R1) DER on the development set and \todo{x}/\todo{x}\,\% on the evaluation set, where missed overlap dominates. A microphone pointed at the talker helps quiet speakers.
+The per-recording threshold and the training-set detector gave the largest gains; a microphone pointed at the talker helps quiet speakers.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}
